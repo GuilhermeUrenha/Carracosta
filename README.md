@@ -83,3 +83,4 @@ If downloads stop working, update yt-dlp first: `npm update youtube-dl-exec && n
 * [ ] Web Dashboard
 * [ ] Package bot project into .exe
   * [ ] package into background service
+* [ ] Migrate from JavaScript to TypeScript (last step)
