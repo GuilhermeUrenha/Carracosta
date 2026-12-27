@@ -1,7 +1,10 @@
 const {
   SlashCommandBuilder,
-  codeBlock
+  codeBlock,
+  MessageFlags
 } = require('discord.js');
+
+const max_dice = 100;
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -40,7 +43,7 @@ module.exports = {
       }
       return interaction.reply({
         content: `> **Roll**: \`${dice}\`.\nUnexpected \`\'${n}\'\`.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
 
@@ -55,7 +58,7 @@ module.exports = {
     if (trimmedDice.some((p) => p == '(') ? !trimmedDice.some((p) => p == ')') : trimmedDice.some((p) => p == ')'))
       return interaction.reply({
         content: `> **Roll**: \`${dice}\`.\nUnexpected \`\'${trimmedDice.find((k) => k == '(') ?? trimmedDice.find((k) => k == ')')}\'\`.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
 
     for (t of trimmedDice) {
@@ -65,7 +68,12 @@ module.exports = {
         if (logicalDice.length > 2)
           return interaction.reply({
             content: `> **Roll**: \`${dice}\`.\nInvalid Dice \`\'${t}\'\`.`,
-            ephemeral: true,
+            flags: MessageFlags.Ephemeral,
+          });
+        if (rolledDices.length + Number(logicalDice[0]) > max_dice)
+          return interaction.reply({
+            content: `> **Roll**: \`${dice}\`.\nMaximum of ${max_dice} dice.`,
+            flags: MessageFlags.Ephemeral,
           });
         for (t = 1; t <= logicalDice[0]; t++) {
           let r = Math.floor(Math.random() * logicalDice[1]) + 1;
@@ -87,7 +95,7 @@ module.exports = {
     } catch (err) {
       return interaction.reply({
         content: `> **Roll**: \`${dice}\`.\nUnexpected input.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
 

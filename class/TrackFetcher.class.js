@@ -1,5 +1,4 @@
 const fs = require('node:fs');
-const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
 
 const {
   ButtonStyle,
@@ -9,13 +8,14 @@ const Components = require('./Components.class.js');
 
 module.exports = class TrackFetcher {
   static async refresh_access_token() {
-    if (Date.now() < Components.spotify_data.expiry) return;
+    if (!Components.spotify_data) throw new Error('Missing .data/spotify.data');
+    if (Components.spotify_data.access_token && Date.now() < Components.spotify_data.expiry) return;
 
     const url = 'https://accounts.spotify.com/api/token';
-    const body = new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: Components.spotify_data.refresh_token,
-    });
+    const { refresh_token } = Components.spotify_data;
+    const body = new URLSearchParams(refresh_token
+      ? { grant_type: 'refresh_token', refresh_token }
+      : { grant_type: 'client_credentials' });
 
     const response = await fetch(url, {
       method: 'POST',
@@ -37,14 +37,26 @@ module.exports = class TrackFetcher {
 
     Components.spotify_data.access_token = data.access_token;
     Components.spotify_data.expires_in = data.expires_in;
+    if (data.refresh_token) Components.spotify_data.refresh_token = data.refresh_token;
 
     const expiry = Date.now() + data.expires_in * 1000;
     Components.spotify_data.expiry = expiry;
 
     const spotify_data = JSON.stringify(Components.spotify_data, null, 2); // `null, 2` formats the JSON with indentation
-    fs.writeFile('.data/spotify.data', spotify_data, (err) => {
+    fs.writeFile(Components.spotify_path, spotify_data, (err) => {
       if (err) return console.error('Error writing to file:', err);
     });
+  }
+
+  static async spotify_get(endpoint) {
+    await TrackFetcher.refresh_access_token();
+
+    const response = await fetch(`https://api.spotify.com/v1${endpoint}`, {
+      headers: { 'Authorization': `Bearer ${Components.spotify_data.access_token}` },
+    });
+
+    if (!response.ok) throw new Error(`Spotify: ${response.status} on ${endpoint}`);
+    return response.json();
   }
 
   static async get_available_genres() {
@@ -104,7 +116,7 @@ module.exports = class TrackFetcher {
 
       return { components: [...options, refresh] };
     } catch (error) {
-      return { content: 'No recommendations possible.', ephemeral: true };
+      return { content: 'No recommendations possible.' };
     }
   }
 }

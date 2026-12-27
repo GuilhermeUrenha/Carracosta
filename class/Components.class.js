@@ -17,29 +17,10 @@ module.exports = class Components {
   static radio = require('../json/radio.json');
   static emotes = require('../json/emotes.json');
 
-  static playdl = require('play-dl');
-  static youtube_data = JSON.parse(fs.readFileSync('.data/youtube.data', 'utf-8'));
-  static spotify_data = JSON.parse(fs.readFileSync('.data/spotify.data', 'utf-8'));
-  static soundcloud_data = JSON.parse(fs.readFileSync('.data/soundcloud.data', 'utf-8'));
+  static spotify_path = path.resolve(__dirname, '../.data/spotify.data');
+  static spotify_data = Components.load_spotify_data();
 
-  static setup_playdl() {
-    Components.playdl.setToken({
-      youtube: {
-        cookie: Components.youtube_data.cookie
-      },
-
-      spotify: {
-        client_id: Components.spotify_data.client_id,
-        client_secret: Components.spotify_data.client_secret,
-        refresh_token: Components.spotify_data.refresh_token,
-        market: Components.spotify_data.market
-      },
-
-      soundcloud: {
-        client_id: Components.soundcloud_data.client_id
-      }
-    });
-  }
+  static music_path = path.resolve(__dirname, '../music');
 
   static defaultImage = 'https://media.discordapp.net/attachments/465329247511379969/1055000440888111124/bluepen.png?width=788&height=676';
   static radioImage = 'https://media.discordapp.net/attachments/465329247511379969/1057745459315228694/eboy.jpg';
@@ -57,8 +38,26 @@ module.exports = class Components {
   };
 
   static load_guilds_map() {
-    const guild_data = require(Components.guild_path);
+    if (!fs.existsSync(Components.guild_path)) fs.writeFileSync(Components.guild_path, '{}', 'utf8');
+    const guild_data = JSON.parse(fs.readFileSync(Components.guild_path, 'utf8'));
     return new Map(Object.entries(guild_data));
+  }
+
+  static load_spotify_data() {
+    if (!fs.existsSync(Components.spotify_path)) return null;
+    return JSON.parse(fs.readFileSync(Components.spotify_path, 'utf8'));
+  }
+
+  static save_guilds_map() {
+    const guild_data = JSON.stringify(Object.fromEntries(Components.guildMap), null, 4);
+    fs.writeFileSync(Components.guild_path, guild_data, 'utf8');
+  }
+
+  static async is_owner(interaction) {
+    if (process.env.ownerId) return interaction.user.id === process.env.ownerId;
+
+    const application = await interaction.client.application.fetch();
+    return interaction.user.id === application.owner?.id;
   }
 
   static setup(interaction, content = Components.queueTitle + Components.queueEmpty) {
@@ -137,7 +136,8 @@ module.exports = class Components {
   }
 
   static music_folder_handler() {
-    const music_path = path.resolve(__dirname, '../music');
+    const music_path = Components.music_path;
+    fs.mkdirSync(music_path, { recursive: true });
 
     const now = Date.now();
     const max_age = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
@@ -147,7 +147,7 @@ module.exports = class Components {
 
       let file_count = 0;
       files.forEach(file => {
-        if (!file.endsWith('.ogg.opus')) return;
+        if (!file.endsWith('.opus')) return;
         const file_path = path.join(music_path, file);
 
         fs.stat(file_path, (err, stats) => {

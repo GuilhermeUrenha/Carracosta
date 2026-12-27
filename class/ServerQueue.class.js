@@ -1,8 +1,7 @@
 const fs = require('node:fs');
 const voice = require('@discordjs/voice');
-const youtubedl = require('youtube-dl-exec');
+const path = require('node:path');
 const EventEmitter = require('node:events');
-const sanitize_filename = require('../dlp_sanitize.js');
 
 const {
   ActionRowBuilder,
@@ -11,11 +10,13 @@ const {
   BaseInteraction,
   StringSelectMenuInteraction,
   ButtonStyle,
+  MessageFlags,
 } = require('discord.js');
 
 const Components = require('./Components.class.js');
 const QueueMessage = require('./QueueMessage.class.js');
 const TrackFetcher = require('./TrackFetcher.class.js');
+const TrackResolver = require('./TrackResolver.class.js');
 
 module.exports = class ServerQueue {
   static queueMap = new Map();
@@ -40,6 +41,8 @@ module.exports = class ServerQueue {
 
   songs = [];
   prepared_songs = new Map();
+  preparing = false;
+  loading_song = null;
 
   constructor(guild, voice_channel) {
     this.guild = guild;
@@ -76,8 +79,7 @@ module.exports = class ServerQueue {
   }
 
   get song() {
-    const [song] = this.songs;
-    return song;
+    return this.songs?.[0];
   }
 
   setup_player() {
@@ -93,7 +95,10 @@ module.exports = class ServerQueue {
       this.fill_auto_queue();
     });
 
+    this.player.on('error', error => console.error(`Player error: ${error.message}`));
+
     this.player.on(voice.AudioPlayerStatus.Idle, () => {
+      if (this.loading_song) return;
       if (this.repeat === ServerQueue.repeat_off) this.songs.shift();
       else if (this.repeat === ServerQueue.repeat_all) this.songs.push(this.songs.shift());
       this.stream_song();
@@ -185,7 +190,7 @@ module.exports = class ServerQueue {
       let descriptionText = '';
 
       if (!this.song.radio) {
-        const timestamp = this.player.state.resource.playbackDuration;
+        const timestamp = this.player.state.resource?.playbackDuration ?? 0;
         const progress_bar = this.song.progress_marks.map((milestone, i) => {
           const start = i == 0;
           const end = i == ServerQueue.progress_size - 1;
@@ -213,11 +218,11 @@ module.exports = class ServerQueue {
         const chapters = this.song.chapters.map(c => `[${c.timestamp}] - ${c.title}`);
         chapters[this.song.chapter_index] = `**${chapters[this.song.chapter_index]}**`;
 
-        display.setThumbnail(this.song.chapters[this.song.chapter_index].thumbnails.at(-1).url);
+        display.setThumbnail(this.song.thumb);
         descriptionText += '\n' + chapters.join('\n');
       }
 
-      if (descriptionText.length) display.setDescription(descriptionText);
+      if (descriptionText.length) display.setDescription(descriptionText.slice(0, 4096));
     }
 
     const radio_button = Components.radioRow.components.find(c => c.data.custom_id == 'radio');
@@ -235,18 +240,27 @@ module.exports = class ServerQueue {
     else this.message.edit(update);
   }
 
-  static format_song(songInfo) {
-    const video_details = songInfo?.video_details ? songInfo.video_details : songInfo;
+  static format_duration(total_seconds) {
+    const hours = Math.floor(total_seconds / 3600);
+    const minutes = Math.floor(total_seconds % 3600 / 60);
+    const seconds = String(Math.floor(total_seconds % 60)).padStart(2, '0');
 
+    if (!hours) return `${minutes}:${seconds}`;
+    return `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`;
+  }
+
+  static format_song(track) {
     return {
-      title: video_details.title,
-      url: video_details.url,
-      dur_raw: video_details.durationRaw,
-      dur_sec: video_details.durationInSec,
-      thumb: video_details.thumbnails.at(-1).url,
-      chapters: video_details.chapters,
+      id: track.id,
+      file: path.join(Components.music_path, `${TrackResolver.file_name(track.id)}.opus`),
+      title: track.title,
+      url: track.url,
+      dur_raw: ServerQueue.format_duration(track.duration),
+      dur_sec: track.duration,
+      thumb: track.thumb,
+      chapters: track.chapters.map(c => ({ ...c, timestamp: ServerQueue.format_duration(c.seconds) })),
       chapter_index: 0,
-      progress_marks: Array(ServerQueue.progress_size).fill(0).map((n, i) => (i * video_details.durationInSec * 1000) / ServerQueue.progress_size),
+      progress_marks: Array(ServerQueue.progress_size).fill(0).map((n, i) => (i * track.duration * 1000) / ServerQueue.progress_size),
       progress_index: 0,
       radio: false
     };
@@ -267,22 +281,11 @@ module.exports = class ServerQueue {
     };
   }
 
-  prepare_song(url) {
-    if (!this.prepared_songs.has(url)) {
-      this.prepared_songs.set(url, youtubedl(url, {
-        noCheckCertificates: true,
-        noWarnings: true,
-        preferFreeFormats: true,
-        addHeader: ['referer:youtube.com', 'user-agent:googlebot'],
-        output: './music/%(title)s.ogg',
-        audioFormat: 'opus',
-        extractAudio: true,
-        restrictFilenames: true,
-        format: 'bestaudio'
-      }).then(() => this.prepare_next_songs()));
-    }
+  prepare_song(song) {
+    if (!this.prepared_songs.has(song.id))
+      this.prepared_songs.set(song.id, TrackResolver.download(song));
 
-    return this.prepared_songs.get(url);
+    return this.prepared_songs.get(song.id);
   }
 
   reset_prepared_songs() {
@@ -290,64 +293,67 @@ module.exports = class ServerQueue {
     this.prepare_next_songs();
   }
 
-  prepare_next_songs() {
-    if (this.prepared_songs.size < 5) {
-      const song = this.songs.find(song => !this.prepared_songs.has(song.url) && this.song.url !== song.url);
-      if (!song) return;
+  async prepare_next_songs() {
+    if (this.preparing) return;
+    this.preparing = true;
 
-      const title = sanitize_filename(song.title);
-      if (!fs.existsSync(`music/${title}.ogg.opus`)) {
-        this.prepare_song(song.url).then(() => this.prepare_next_songs());
-      } else {
-        this.prepared_songs.set(song.url, Promise.resolve());
-        this.prepare_next_songs();
-      }
+    while (this.songs && this.prepared_songs.size < 5) {
+      const song = this.songs.slice(1).find(song => !song.radio && !this.prepared_songs.has(song.id));
+      if (!song) break;
+
+      await this.prepare_song(song).catch(error => console.error(`Failed to prepare "${song.title}": ${error.message}`));
     }
+
+    this.preparing = false;
   }
 
   async stream_song(interaction = null) {
-    if (!this.songs.length) {
+    const song = this.song;
+
+    if (!song) {
+      this.loading_song = null;
       this.prepared_songs.clear();
-      if (this.player) this.player.stop();
+      this.player.stop();
       return this.update_queue(interaction);
     }
 
-    const title = sanitize_filename(this.song.title);
+    if (song.radio) return this.stream_radio(interaction);
+
+    this.loading_song = song;
+    if (!fs.existsSync(song.file)) {
+      this.channel?.sendTyping().catch(console.error);
+      if (interaction) interaction.deferUpdate().catch(() => null);
+    }
+
     try {
-      const song_file_exists = fs.existsSync(`music/${title}.ogg.opus`);
-      if (!song_file_exists) {
-        this.channel.sendTyping();
-        if (interaction) interaction.deferUpdate();
-      }
+      await this.prepare_song(song);
+      if (this.loading_song !== song) return;
 
-      if (song_file_exists) this.prepared_songs.set(this.song.url, Promise.resolve());
-      this.prepare_song(this.song.url).then(() => {
-        try {
-          this.prepare_next_songs();
-          const resource = voice.createAudioResource(fs.createReadStream(`music/${title}.ogg.opus`), {
-            inputType: voice.StreamType.OggOpus //source.type
-          });
-
-          this.prepared_songs.delete(this.song.url);
-          this.player.play(resource);
-          this.update_queue(interaction);
-
-          this.apply_player_handler();
-        } catch (error) {
-          console.log(error)
-          console.log(`Invalid source: ${title}.ogg.opus`);
-
-          this.songs.shift();
-          this.stream_song(interaction);
-          return this.channel.send(`Invalid source. Please try another.`).then(QueueMessage.delete_message_timeout);
-        }
+      const resource = voice.createAudioResource(fs.createReadStream(song.file), {
+        inputType: voice.StreamType.OggOpus
       });
+
+      this.loading_song = null;
+      this.prepared_songs.delete(song.id);
+      this.apply_player_handler();
+      this.player.play(resource);
+      this.update_queue(interaction);
+      this.prepare_next_songs();
     } catch (error) {
-      this.destroy(error);
+      if (this.loading_song !== song) return;
+      console.error(`Invalid source "${song.title}": ${error.message}`);
+
+      this.prepared_songs.delete(song.id);
+      this.songs.shift();
+      this.channel?.send('Invalid source. Please try another.').then(QueueMessage.delete_message_timeout).catch(console.error);
+      return this.stream_song(interaction);
     }
   }
 
   stream_radio(interaction = null) {
+    this.loading_song = null;
+    this.clear_player_interval();
+
     const resource = voice.createAudioResource(this.song.url, {
       inputType: voice.StreamType.Opus //source.type
     });
@@ -357,13 +363,20 @@ module.exports = class ServerQueue {
   }
 
 
+  clear_player_interval() {
+    global.clearInterval(this.player_interval);
+    this.player_interval = null;
+  }
+
   apply_player_handler() {
+    this.clear_player_interval();
     this.player.off(voice.AudioPlayerStatus.Playing, this.player_handler).once(voice.AudioPlayerStatus.Playing, this.player_handler);
   }
 
   player_handler(oldState, newState) {
     const milestones = this.song.chapters.map(c => c.seconds * 1000).filter(c => c > 0);
     this.player_interval = global.setInterval(async () => {
+      if (!this.player?.state.resource) return;
       let update = false;
 
       const index = this.song.progress_marks.reduce((result, current, index) => {
@@ -388,8 +401,7 @@ module.exports = class ServerQueue {
     }, 5000);
 
     this.player.once(voice.AudioPlayerStatus.Idle, () => {
-      global.clearInterval(this.player_interval);
-      this.player_interval = null;
+      this.clear_player_interval();
     });
   }
 
@@ -418,11 +430,8 @@ module.exports = class ServerQueue {
         }
       }
 
-      const spotifySong = await Components.playdl.spotify(`https://open.spotify.com/track/${track_id}`);
-      const artists = spotifySong.artists.map(artist => artist.name);
-
-      const [songInfo] = await Components.playdl.search(`${artists.join(', ')} ${spotifySong.name} provided to youtube`, { type: 'video', limit: 1 });
-      const result = ServerQueue.format_song(songInfo);
+      const track_info = await TrackResolver.spotify_track(track_id);
+      const result = ServerQueue.format_song(track_info);
 
       this.load_songs(result);
       this.prepare_next_songs();
@@ -458,7 +467,7 @@ module.exports = class ServerQueue {
     if (!voice_channel || (queue && queue?.voice_channel?.id !== voice_channel?.id)) {
       const message = queue?.voice_channel.id ? `Please join the bot's voice channel.` : `Please join a voice channel.`;
 
-      if (is_interaction) interaction.reply({ content: message, ephemeral: true });
+      if (is_interaction) interaction.reply({ content: message, flags: MessageFlags.Ephemeral });
       else interaction.channel.send(`<@${interaction.member.id}> ${message}`).then(QueueMessage.delete_message_timeout);
       return false;
     }
@@ -467,10 +476,14 @@ module.exports = class ServerQueue {
   }
 
   destroy(error = null) {
+    if (!this.guild) return;
+    this.clear_player_interval();
+    this.loading_song = null;
+
     ServerQueue.queueMap.delete(this.guild.id);
     if (error) console.error(error);
 
-    if (this.connection) this.connection.destroy();
+    if (this.connection && this.connection.state.status !== voice.VoiceConnectionStatus.Destroyed) this.connection.destroy();
     this.songs = [];
     this.prepared_songs.clear();
     this.repeat = ServerQueue.repeat_off;

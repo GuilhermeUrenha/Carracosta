@@ -1,9 +1,10 @@
 const {
 	SlashCommandBuilder,
-	codeBlock
+	codeBlock,
+	MessageFlags
 } = require('discord.js');
 const util = require('util');
-require('dotenv').config();
+const Components = require('../class/Components.class');
 
 module.exports = {
 	data: new SlashCommandBuilder()
@@ -13,9 +14,9 @@ module.exports = {
 			option.setName('code')
 				.setDescription('Code to execute.')
 				.setRequired(true)),
-	execute(interaction) {
-		if (interaction.user.id !== (process.env.ownerId || interaction.guild.ownerId))
-			return interaction.reply({ content: codeBlock('fix', '[Owner perms.]'), ephemeral: true });
+	async execute(interaction) {
+		if (!await Components.is_owner(interaction))
+			return interaction.reply({ content: codeBlock('fix', '[Owner perms.]'), flags: MessageFlags.Ephemeral });
 
 		try {
 			const code = interaction.options.getString('code');
@@ -29,7 +30,7 @@ module.exports = {
 		} catch (err) {
 			interaction.reply({
 				content: `${codeBlock('ml', err)}`,
-				ephemeral: true
+				flags: MessageFlags.Ephemeral
 			});
 		}
 	}

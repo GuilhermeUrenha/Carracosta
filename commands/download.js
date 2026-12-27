@@ -1,6 +1,7 @@
 const {
   SlashCommandBuilder,
   AttachmentBuilder,
+  MessageFlags,
   InteractionContextType
 } = require('discord.js');
 
@@ -24,22 +25,22 @@ module.exports = {
     if (invalid) {
       return interaction.reply({
         content: invalid,
-        ephemeral: true
+        flags: MessageFlags.Ephemeral
+      });
+    }
+
+    if (!fs.existsSync(queue.song.file)) {
+      return interaction.reply({
+        content: 'Failed to fetch file.',
+        flags: MessageFlags.Ephemeral
       });
     }
 
     const title = sanitize_filename(queue.song.title);
-    if (!fs.existsSync(`music/${title}.ogg.opus`)) {
-      return interaction.reply({
-        content: 'Failed to fetch file.',
-        ephemeral: true
-      });
-    }
-
-    const attachment = new AttachmentBuilder(`music/${title}.ogg.opus`);
-    interaction.reply({
+    const attachment = new AttachmentBuilder(queue.song.file, { name: `${title}.opus` });
+    return interaction.reply({
       files: [attachment],
-      ephemeral: true
+      flags: MessageFlags.Ephemeral
     });
   }
 }

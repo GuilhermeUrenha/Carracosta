@@ -1,12 +1,12 @@
 const {
   SlashCommandBuilder,
   PermissionFlagsBits,
-  ChannelType,
-  InteractionContextType
+  InteractionContextType,
+  MessageFlags
 } = require('discord.js');
 
-const fs = require('node:fs');
 const Components = require('../class/Components.class');
+const QueueMessage = require('../class/QueueMessage.class');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -15,60 +15,23 @@ module.exports = {
     .setContexts(InteractionContextType.Guild)
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
   async execute(interaction) {
-    let message, channel;
-    const channels = await guild.channels.fetch();
-    const text_channels = channels.filter(channel => channel.type === ChannelType.GuildText);
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    const guild = Components.guildMap.get(interaction.guild.id);
-    const channelId = guild.channelId;
-    const messageId = guild.messageId;
+    const { guild } = interaction;
+    const { channelId, messageId } = Components.guildMap.get(guild.id) ?? {};
 
-    if (messageId) {
-      interaction.deferReply();
-      channel = text_channels.get(channelId);
+    let channel = channelId ? await guild.channels.fetch(channelId).catch(() => null) : null;
+    let message = channel ? await channel.messages.fetch(messageId).catch(() => null) : null;
 
-      if (channel) {
-        let messages = await channel.messages.fetch({
-          limit: 5
-        });
-        message = messages.get(messageId);
-      }
-
-      if (message)
-        channel = message.channel;
-      else {
-        if (Components.guildMap.has(interaction.guild.id))
-          Components.guildMap.delete(interaction.guild.id);
-
-        if (!channel) {
-          channel = await interaction.guild.channels.create(Components.channel_config).catch(console.error);
-        }
-
-        message = await channel.send(Components.setup(interaction));
-
-        Components.guildMap.set(message.guildId, {
-          channelId: channel.id,
-          messageId: message.id
-        });
-
-        fs.writeFileSync(Components.guild_path, JSON.stringify(Object.fromEntries(Components.guildMap), null, 4), 'utf8');
-      }
-      if (channel)
-        return interaction.editReply(`<#${channel.id}>`);
-      interaction.editReply(`\`[Erro.]\``);
-    } else {
-      channel = await interaction.guild.channels.create(Components.channel_config).catch(console.error);
+    if (!message) {
+      if (!channel) channel = await guild.channels.create(Components.channel_config);
       message = await channel.send(Components.setup(interaction));
 
-      Components.guildMap.set(message.guildId, {
-        channelId: channel.id,
-        messageId: message.id
-      });
-
-      fs.writeFileSync(Components.guild_path, JSON.stringify(Object.fromEntries(Components.guildMap), null, 4), 'utf8');
-      interaction.editReply({
-        content: `<#${channel.id}>`
-      });
+      Components.guildMap.set(guild.id, { channelId: channel.id, messageId: message.id });
+      Components.save_guilds_map();
+      new QueueMessage(guild, message);
     }
+
+    await interaction.editReply(`<#${channel.id}>`);
   }
 }

@@ -7,6 +7,7 @@ const Components = require('./class/Components.class');
 const ServerQueue = require('./class/ServerQueue.class');
 const QueueMessage = require('./class/QueueMessage.class');
 const TrackFetcher = require('./class/TrackFetcher.class');
+const TrackResolver = require('./class/TrackResolver.class');
 
 const {
   Client,
@@ -16,6 +17,7 @@ const {
   GatewayIntentBits,
   ActivityType,
   ButtonStyle,
+  MessageFlags,
 } = require('discord.js');
 
 const client = new Client({
@@ -28,11 +30,13 @@ const client = new Client({
   ]
 });
 
-try {
-  client.login(process.env.token);
-} catch (error) {
+client.on(Events.Error, console.error);
+process.on('unhandledRejection', console.error);
+
+client.login(process.env.token).catch(error => {
   console.error(error);
-}
+  process.exit(1);
+});
 
 // Commands
 client.commands = new Collection();
@@ -61,7 +65,6 @@ client.once(Events.ClientReady, async function (client) {
     }]
   });
 
-  Components.setup_playdl();
   Components.music_folder_handler();
   QueueMessage.guild_file_handler(client);
   QueueMessage.reset_setups(guilds).then(function () {
@@ -89,13 +92,12 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!command) return console.error(`[Not a command: ${interaction.commandName}.]`);
 
       try {
-        command.execute(interaction);
+        await command.execute(interaction);
       } catch (error) {
         console.error(error);
-        interaction.reply({
-          content: 'Error on command execution.',
-          ephemeral: true
-        });
+        const response = { content: 'Error on command execution.', flags: MessageFlags.Ephemeral };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(response);
+        else await interaction.reply(response);
       }
 
       break;
@@ -108,6 +110,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (queue_button_list.includes(action)) {
         const voice_channel = interaction.member?.voice?.channel;
         if (!ServerQueue.check_user_queue(queue, voice_channel, interaction)) return;
+        if (!queue) return interaction.reply({ content: 'Nothing is playing.', flags: MessageFlags.Ephemeral });
       }
 
       switch (action) {
@@ -186,7 +189,7 @@ client.on(Events.InteractionCreate, async interaction => {
         }
 
         case 'radio': {
-          interaction.reply({ components: [Components.stationRow], ephemeral: true });
+          interaction.reply({ components: [Components.stationRow], flags: MessageFlags.Ephemeral });
           break;
         }
 
@@ -199,8 +202,8 @@ client.on(Events.InteractionCreate, async interaction => {
         case 'recommend': {
           switch (queue.auto_queue) {
             case ServerQueue.auto_queue_off: {
-              if (!queue.song) return interaction.reply({ content: 'No song to recommend from.', ephemeral: true });
-              if (queue.song.radio) return interaction.reply({ content: 'TBD', ephemeral: true });
+              if (!queue.song) return interaction.reply({ content: 'No song to recommend from.', flags: MessageFlags.Ephemeral });
+              if (queue.song.radio) return interaction.reply({ content: 'TBD', flags: MessageFlags.Ephemeral });
 
               button.setStyle(ButtonStyle.Primary);
               queue.auto_queue = ServerQueue.auto_queue_on;
@@ -227,8 +230,8 @@ client.on(Events.InteractionCreate, async interaction => {
         }
 
         case 'refresh': {
-          if (!queue.song) return interaction.reply({ content: 'No song to recommend from.', ephemeral: true });
-          if (queue.song.radio) return interaction.reply({ content: 'TBD', ephemeral: true });
+          if (!queue.song) return interaction.reply({ content: 'No song to recommend from.', flags: MessageFlags.Ephemeral });
+          if (queue.song.radio) return interaction.reply({ content: 'TBD', flags: MessageFlags.Ephemeral });
 
           const options = await TrackFetcher.build_track_options(queue.song);
           interaction.update(options);
@@ -245,11 +248,8 @@ client.on(Events.InteractionCreate, async interaction => {
             });
 
             const track_id = action.replace('track-', '');
-            const spotifySong = await Components.playdl.spotify(`https://open.spotify.com/track/${track_id}`);
-            const artists = spotifySong.artists.map(artist => artist.name);
-
-            const [songInfo] = await Components.playdl.search(`${artists.join(', ')} ${spotifySong.name} provided to youtube`, { type: 'video', limit: 1 });
-            const result = ServerQueue.format_song(songInfo);
+            const track_info = await TrackResolver.spotify_track(track_id);
+            const result = ServerQueue.format_song(track_info);
 
             interaction.update({ components: update_components });
             ServerQueue.set_queue(interaction, result);
@@ -326,7 +326,7 @@ client.on(Events.MessageCreate, async message => {
   if (!guild || guild.channelId !== message.channelId) return;
 
   message.delete().catch(console.error);
-  if (!message.content.length && !message.attachments.size) return;
+  if (!message.content.trim().length) return;
 
   const queue = ServerQueue.queueMap.get(message.guildId);
   const voice_channel = message.member?.voice?.channel;
@@ -336,132 +336,20 @@ client.on(Events.MessageCreate, async message => {
   if (!permissions || !permissions.has(ServerQueue.connect_permissions))
     return message.channel.send(`<@${message.member.id}> Unable to enter/speak in voice.`).then(QueueMessage.delete_message_timeout);
 
-  if (message.content.includes('spotify.com')) {
-    message.content = message.content.replace(/\/intl-[^/]*\//, '/');
+  const reply = text => message.channel.send(`<@${message.member.id}> ${text}`).then(QueueMessage.delete_message_timeout);
+  message.channel.sendTyping().catch(console.error);
+
+  let tracks;
+  try {
+    tracks = await TrackResolver.resolve(message.content);
+  } catch (error) {
+    console.error(error);
+    return reply('Could not load this link.');
   }
 
-  if (Components.playdl.is_expired()) {
-    Components.playdl.refreshToken();
-  }
+  if (!tracks) return reply('Invalid source provided.');
+  if (!tracks.length) return reply('No results found.');
 
-  let result = {}, resultList = [];
-  const type = await Components.playdl.validate(message.content);
-  switch (type) {
-    case 'yt_video': {
-      const songInfo = await Components.playdl.video_info(message.content);
-      result = ServerQueue.format_song(songInfo);
-      break;
-    }
-
-    case 'yt_playlist': {
-      const listInfo = await Components.playdl.playlist_info(message.content, { incomplete: true });
-      if (!listInfo)
-        return message.channel.send(`<@${message.member.id}> Invalid/private playlist.`).then(QueueMessage.delete_message_timeout);
-
-      for (const songInfo of listInfo.videos) {
-        const resultItem = ServerQueue.format_song(songInfo);
-        resultList.push(resultItem);
-      }
-      break;
-    }
-
-    case 'sp_track': {
-      const spotifySong = await Components.playdl.spotify(message.content);
-      const artists = spotifySong.artists.map(artist => artist.name);
-
-      const [songInfo] = await Components.playdl.search(`${spotifySong.name} ${artists.join(', ')} provided to youtube`, { type: 'video', limit: 1 });
-      result = ServerQueue.format_song(songInfo);
-      break;
-    }
-
-    case 'sp_playlist':
-    case 'sp_album': {
-      const spotifyPlaylist = await Components.playdl.spotify(message.content);
-      const promises = spotifyPlaylist.fetched_tracks.get('1').map(spotifySong => {
-        const artists = spotifySong.artists.map(artist => artist.name);
-        return Components.playdl.search(`${spotifySong.name} ${artists.join(', ')} provided to youtube`, { type: 'video', limit: 1 });
-      });
-
-      message.channel.sendTyping();
-      return Promise.all(promises).then(songList => {
-        for (const songInfo of songList.flat()) {
-          const resultItem = ServerQueue.format_song(songInfo);
-          resultList.push(resultItem);
-        }
-
-        ServerQueue.set_queue(message, result, resultList);
-      });
-    }
-
-    case 'so_track': {
-      const trackInfo = await Components.playdl.soundcloud(message.content);
-      const [songInfo] = await Components.playdl.search(`"${trackInfo.name}" ${trackInfo.publisher.artist}`, { type: 'video', limit: 1 });
-      result = ServerQueue.format_song(songInfo);
-      break;
-    }
-
-    case 'so_playlist':
-    case 'so_album': {
-      const tracksPlaylist = await Components.playdl.soundcloud(message.content);
-      const fetched_tracks = await tracksPlaylist.all_tracks();
-
-      const promises = fetched_tracks.map(trackInfo => {
-        return Components.playdl.search(`"${trackInfo.name}" ${trackInfo.publisher?.artist}`, { type: 'video', limit: 1 });
-      });
-
-      message.channel.sendTyping();
-      return Promise.all(promises).then(songList => {
-        for (const songInfo of songList.flat()) {
-          const resultItem = ServerQueue.format_song(songInfo);
-          resultList.push(resultItem);
-        }
-
-        ServerQueue.set_queue(message, result, resultList);
-      });
-    }
-
-    case 'dz_track': {
-      message.channel.sendTyping();
-      const trackInfo = await Components.playdl.deezer(message.content);
-      const artists = trackInfo.contributors.map(artist => artist.name);
-
-      const [songInfo] = await Components.playdl.search(`${trackInfo.title} ${artists.join(', ')}`, { type: 'video', limit: 1 });
-      result = ServerQueue.format_song(songInfo);
-      break;
-    }
-
-    case 'dz_playlist':
-    case 'dz_album': {
-      message.channel.sendTyping();
-      const tracksPlaylist = await Components.playdl.deezer(message.content);
-
-      const promises = tracksPlaylist.tracks.map(trackInfo => {
-        return Components.playdl.search(`${trackInfo.title} ${trackInfo.artist.name}`, { type: 'video', limit: 1 });
-      });
-
-      return Promise.all(promises).then(songList => {
-        for (const songInfo of songList.flat()) {
-          const resultItem = ServerQueue.format_song(songInfo);
-          resultList.push(resultItem);
-        }
-
-        ServerQueue.set_queue(message, result, resultList);
-      });
-    }
-
-    case 'search': {
-      const [songInfo] = await Components.playdl.search(message.content, { type: 'video', limit: 1 });
-
-      if (!songInfo)
-        return message.channel.send(`<@${message.member.id}> No results found.`).then(QueueMessage.delete_message_timeout);
-
-      result = ServerQueue.format_song(songInfo);
-      break;
-    }
-
-    default:
-      return message.channel.send(`<@${message.member.id}> Invalid source provided.`).then(QueueMessage.delete_message_timeout);
-  }
-
-  ServerQueue.set_queue(message, result, resultList);
+  const songs = tracks.map(track => ServerQueue.format_song(track));
+  ServerQueue.set_queue(message, {}, songs);
 });
