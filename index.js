@@ -104,10 +104,9 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     case interaction.isButton(): {
-      const button = Components.queueButtons.find(b => b.data.custom_id == action);
+      const button = queue?.queue_message?.get_button(action);
 
-      const queue_button_list = Components.queueButtons.map(b => b.data.custom_id);
-      if (queue_button_list.includes(action)) {
+      if (Components.queue_button_ids.includes(action)) {
         const voice_channel = interaction.member?.voice?.channel;
         if (!ServerQueue.check_user_queue(queue, voice_channel, interaction)) return;
         if (!queue) return interaction.reply({ content: 'Nothing is playing.', flags: MessageFlags.Ephemeral });
@@ -144,7 +143,7 @@ client.on(Events.InteractionCreate, async interaction => {
           queue.player.unpause();
           queue.repeat = ServerQueue.repeat_off;
           queue.auto_queue = ServerQueue.auto_queue_off;
-          Components.queueButtons.forEach(button => button.setStyle(ButtonStyle.Secondary));
+          Components.queue_button_ids.forEach(id => queue.queue_message.get_button(id).setStyle(ButtonStyle.Secondary));
           queue.stream_song(interaction);
           break;
         }

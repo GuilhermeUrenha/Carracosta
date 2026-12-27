@@ -49,7 +49,7 @@ module.exports = class ServerQueue {
     this.voice_channel = voice_channel;
 
     this.queue_message = QueueMessage.messageMap.get(this.guild.id);
-    if (this.queue_message?.disabled) this.queue_message.toggle_buttons();
+    if (this.queue_message?.disabled) this.queue_message.enable_buttons();
 
     this.setup_player();
     this.setup_connection();
@@ -225,14 +225,14 @@ module.exports = class ServerQueue {
       if (descriptionText.length) display.setDescription(descriptionText.slice(0, 4096));
     }
 
-    const radio_button = Components.radioRow.components.find(c => c.data.custom_id == 'radio');
+    const radio_button = this.queue_message.get_button('radio');
     if (this.song?.radio) radio_button.setStyle(ButtonStyle.Primary);
     else radio_button.setStyle(ButtonStyle.Secondary);
 
     const update = {
       content: queueText,
       embeds: [display],
-      components: [Components.buttonRow, Components.radioRow]
+      components: this.queue_message.rows
     };
 
     const select_menu = interaction && interaction instanceof StringSelectMenuInteraction;
@@ -489,7 +489,7 @@ module.exports = class ServerQueue {
     this.repeat = ServerQueue.repeat_off;
     this.auto_queue = ServerQueue.auto_queue_off;
 
-    this.queue_message.toggle_buttons(false);
+    this.queue_message.reset_buttons();
     if (this.auto_queue_message) this.auto_queue_message.delete().catch(console.error);
     this.update_queue();
 

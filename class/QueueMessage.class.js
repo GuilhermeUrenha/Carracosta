@@ -10,6 +10,7 @@ const Components = require('./Components.class.js');
 module.exports = class QueueMessage {
   static messageMap = new Map();
   disabled = true;
+  rows = Components.new_queue_rows();
 
   constructor(guild, message = null) {
     this.guild = guild;
@@ -20,15 +21,19 @@ module.exports = class QueueMessage {
     QueueMessage.messageMap.set(this.guild.id, this);
   }
 
-  toggle_buttons(edit = true) {
-    this.disabled = !this.disabled;
-    Components.queueButtons.forEach(button => button.setDisabled(this.disabled));
+  get_button(custom_id) {
+    return this.rows.flatMap(row => row.components).find(button => button.data.custom_id === custom_id);
+  }
 
-    if (edit) {
-      this.message.edit({
-        components: [Components.buttonRow, Components.radioRow]
-      });
-    }
+  enable_buttons() {
+    this.disabled = false;
+    Components.queue_button_ids.forEach(id => this.get_button(id).setDisabled(false));
+    this.message.edit({ components: this.rows });
+  }
+
+  reset_buttons() {
+    this.disabled = true;
+    this.rows = Components.new_queue_rows();
   }
 
   async init_channel() {

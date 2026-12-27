@@ -51,7 +51,7 @@ module.exports = {
     let previous;
 
     for (s of sortedNumbers) {
-      if (previous != s) trimmedDice.push(s);
+      if (previous != s || ['(', ')'].includes(s)) trimmedDice.push(s);
       previous = s;
     }
 
@@ -82,7 +82,8 @@ module.exports = {
         }
         filteredDice.push(diceSplits);
         diceSplits = [];
-      } else filteredDice.push(t);
+      } else if (t == '^') filteredDice.push('**');
+      else filteredDice.push(/^\d+$/.test(t) ? String(Number(t)) : t);
     }
 
     for (f of filteredDice) {

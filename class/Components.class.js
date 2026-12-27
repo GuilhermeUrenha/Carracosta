@@ -73,7 +73,7 @@ module.exports = class Components {
     const message = {
       content: content,
       embeds: [display],
-      components: [Components.buttonRow, Components.radioRow],
+      components: Components.new_queue_rows(),
     };
 
     return message;
@@ -99,22 +99,25 @@ module.exports = class Components {
     return ButtonBuilder.from(button);
   }
 
-  static buttonRow = new ActionRowBuilder().setComponents(
-    Components.newButton('pause'),
-    Components.newButton('skip'),
-    Components.newButton('stop'),
-    Components.newButton('repeat'),
-    Components.newButton('shuffle')
-  );
+  static queue_button_ids = ['pause', 'skip', 'stop', 'repeat', 'shuffle', 'download'];
 
-  static radioRow = new ActionRowBuilder().setComponents(
-    Components.newButton('recommend'),
-    Components.newButton('download'),
-    Components.newButton('radio', false)
-  );
+  static new_queue_rows() {
+    const button_row = Components.newRow([
+      Components.newButton('pause'),
+      Components.newButton('skip'),
+      Components.newButton('stop'),
+      Components.newButton('repeat'),
+      Components.newButton('shuffle')
+    ]);
 
-  // 'recommend',
-  static queueButtons = [...Components.buttonRow.components, ...Components.radioRow.components.filter(b => ['download'].includes(b.data.custom_id))];
+    const radio_row = Components.newRow([
+      Components.newButton('recommend'),
+      Components.newButton('download'),
+      Components.newButton('radio', false)
+    ]);
+
+    return [button_row, radio_row];
+  }
 
   static menu = new StringSelectMenuBuilder()
     .setCustomId('station')
