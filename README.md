@@ -21,6 +21,10 @@ Requires Node.js 22.12+ and `ffmpeg` / `ffprobe` on the PATH.
 
 Songs not played for 3 days are deleted. If the folder goes over `musicMaxGb` (2 GB by default), the songs that haven't been played for the longest go first. Queued songs are never deleted.
 
+### Saved queues
+
+Each server's queue is saved to `json/queues.json`. After a restart or crash, the bot rejoins and plays the current song from the start, if someone is still in the voice channel. Stopping the queue or leaving the channel clears it.
+
 ### YouTube cookies
 
 Songs are downloaded with `yt-dlp` and played from the `music` folder.
@@ -54,7 +58,7 @@ If downloads stop working, update yt-dlp first: `npm update youtube-dl-exec && n
   * [ ] logger function ffs
 * [x] Components class
 * [ ] Button ask for ephemeral select to choose song from playlist to send to first and play immediately
-* [ ] save queue to file
+* [x] save queue to file
 * [ ] maybe lite-esque db infra.? (guilds, queue)
   * [ ] fn to serialize db data into json map and all
 * [ ] re-attempt connection on disc. -> sep. function

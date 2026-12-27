@@ -66,20 +66,26 @@ client.once(Events.ClientReady, async function (client) {
     }]
   });
 
+  QueueMessage.guild_file_handler(client);
+  await QueueMessage.reset_setups(guilds);
+  await Promise.all(guilds.map(resume_guild));
+
   ServerQueue.clean_music_folder();
   setInterval(ServerQueue.clean_music_folder, MusicFolder.clean_interval);
-  QueueMessage.guild_file_handler(client);
-  QueueMessage.reset_setups(guilds).then(function () {
-    guilds.forEach(async guild_obj => {
-      const guild = await guild_obj.fetch();
-      const voice_state = guild.members.me.voice;
-
-      if (voice_state && voice_state.channel) {
-        new ServerQueue(guild, voice_state.channel);
-      }
-    });
-  });
 });
+
+async function resume_guild(guild_obj) {
+  try {
+    const guild = await guild_obj.fetch();
+    if (ServerQueue.queueMap.has(guild.id)) return;
+    if (await ServerQueue.restore(guild)) return;
+
+    const voice_channel = guild.members.me.voice?.channel;
+    if (voice_channel) new ServerQueue(guild, voice_channel);
+  } catch (error) {
+    console.error(`Could not resume guild ${guild_obj.id}:`, error);
+  }
+}
 
 // Interactions
 client.on(Events.InteractionCreate, async interaction => {
@@ -305,6 +311,7 @@ client.on(Events.VoiceStateUpdate, (oldState, newState) => {
     if (channel_change) {
       queue.voice_channel = newState.channel;
       queue.setup_connection();
+      queue.save();
     }
 
     if (channel_leave) queue.destroy();

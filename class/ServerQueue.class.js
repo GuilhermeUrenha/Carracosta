@@ -18,6 +18,7 @@ const QueueMessage = require('./QueueMessage.class.js');
 const TrackFetcher = require('./TrackFetcher.class.js');
 const TrackResolver = require('./TrackResolver.class.js');
 const MusicFolder = require('./MusicFolder.class.js');
+const QueueStore = require('./QueueStore.class.js');
 
 module.exports = class ServerQueue {
   static queueMap = new Map();
@@ -141,7 +142,68 @@ module.exports = class ServerQueue {
     }
   }
 
+  save() {
+    if (!this.songs.length) return QueueStore.delete(this.guild.id);
+
+    QueueStore.set(this.guild.id, {
+      channel_id: this.voice_channel.id,
+      repeat: this.repeat,
+      songs: this.songs.map(ServerQueue.serialize_song)
+    });
+  }
+
+  static async restore(guild) {
+    const saved = QueueStore.get(guild.id);
+    if (!saved) return false;
+
+    const channel = await guild.channels.fetch(saved.channel_id).catch(() => null);
+    const has_message = QueueMessage.messageMap.get(guild.id)?.message;
+
+    if (!has_message || !channel?.joinable || !await ServerQueue.has_listeners(guild, channel)) {
+      QueueStore.delete(guild.id);
+      return false;
+    }
+
+    const queue = new ServerQueue(guild, channel);
+    queue.repeat = saved.repeat;
+    queue.songs = saved.songs.map(ServerQueue.deserialize_song);
+    if (queue.repeat !== ServerQueue.repeat_off) queue.queue_message.get_button('repeat').setStyle(ButtonStyle.Primary);
+
+    console.log(`[Restored: ${queue.songs.length} songs in ${guild.name}]`);
+    await queue.stream_song();
+    return true;
+  }
+
+  static async has_listeners(guild, channel) {
+    const user_ids = guild.voiceStates.cache
+      .filter(state => state.channelId === channel.id)
+      .map(state => state.id);
+    if (!user_ids.length) return false;
+
+    const members = await guild.members.fetch({ user: user_ids });
+    return members.some(member => !member.user.bot);
+  }
+
+  static serialize_song(song) {
+    return {
+      id: song.id,
+      title: song.title,
+      url: song.url,
+      duration: song.dur_sec,
+      thumb: song.thumb,
+      chapters: song.chapters.map(({ title, seconds }) => ({ title, seconds })),
+      radio: song.radio
+    };
+  }
+
+  static deserialize_song(saved) {
+    if (saved.radio) return ServerQueue.format_station({ label: saved.title, value: saved.url });
+    return ServerQueue.format_song(saved);
+  }
+
   update_queue(interaction = null) {
+    this.save();
+
     let queueText = Components.queueTitle;
     let l = this.songs.length;
     let limit = false;
@@ -339,6 +401,7 @@ module.exports = class ServerQueue {
       return this.update_queue(interaction);
     }
 
+    this.save();
     if (song.radio) return this.stream_radio(interaction);
 
     this.loading_song = song;
