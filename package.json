@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "slash": "node ./deploy-commands",
-    "start": "node index.js"
+    "start": "node index.js",
+    "bg": "pm2 startOrRestart ecosystem.config.js",
+    "bg:stop": "pm2 stop carracosta",
+    "bg:logs": "pm2 logs carracosta"
   },
   "keywords": [],
   "author": "Gui#2435",

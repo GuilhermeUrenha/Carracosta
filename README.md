@@ -17,6 +17,16 @@ Requires Node.js 22.12+ and `ffmpeg` / `ffprobe` on the PATH.
 4. Optional, for Spotify links: `.data/spotify.data` with `client_id`, `client_secret` and (if you have one) `refresh_token`.
 5. `npm run slash` to register the commands, then `npm start`.
 
+### Running in the background
+
+Install pm2 once with `npm install -g pm2`, then:
+
+* `npm run bg`: start or restart in the background
+* `npm run bg:stop`: stop
+* `npm run bg:logs`: show the logs
+
+Don't use it together with `npm start`, or two copies of the bot will answer.
+
 ### Music folder
 
 Songs not played for 3 days are deleted. If the folder goes over `musicMaxGb` (2 GB by default), the songs that haven't been played for the longest go first. Queued songs are never deleted.
