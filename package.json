@@ -4,7 +4,6 @@
   "description": "Discord Bot made by vieiras_",
   "main": "index.js",
   "scripts": {
-    "build": "pkg dsjs.js --targets node18-win-x64 --output Carracosta.exe",
     "slash": "node ./deploy-commands",
     "start": "node index.js"
   },
