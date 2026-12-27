@@ -17,6 +17,7 @@ const Components = require('./Components.class.js');
 const QueueMessage = require('./QueueMessage.class.js');
 const TrackFetcher = require('./TrackFetcher.class.js');
 const TrackResolver = require('./TrackResolver.class.js');
+const MusicFolder = require('./MusicFolder.class.js');
 
 module.exports = class ServerQueue {
   static queueMap = new Map();
@@ -281,9 +282,30 @@ module.exports = class ServerQueue {
     };
   }
 
+  static clean_music_folder() {
+    const files_in_use = new Set(TrackResolver.downloads.keys());
+
+    for (const queue of ServerQueue.queueMap.values())
+      queue.songs.forEach(song => files_in_use.add(song.file));
+
+    try {
+      MusicFolder.clean(files_in_use);
+    } catch (error) {
+      console.error(`Error cleaning the music folder: ${error.message}`);
+    }
+  }
+
+  async download_song(song) {
+    const is_new = !fs.existsSync(song.file);
+    await TrackResolver.download(song);
+
+    MusicFolder.touch(song.file);
+    if (is_new) ServerQueue.clean_music_folder();
+  }
+
   prepare_song(song) {
     if (!this.prepared_songs.has(song.id))
-      this.prepared_songs.set(song.id, TrackResolver.download(song));
+      this.prepared_songs.set(song.id, this.download_song(song));
 
     return this.prepared_songs.get(song.id);
   }
@@ -329,6 +351,7 @@ module.exports = class ServerQueue {
       await this.prepare_song(song);
       if (this.loading_song !== song) return;
 
+      MusicFolder.touch(song.file);
       const resource = voice.createAudioResource(fs.createReadStream(song.file), {
         inputType: voice.StreamType.OggOpus
       });

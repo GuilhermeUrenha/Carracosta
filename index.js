@@ -8,6 +8,7 @@ const ServerQueue = require('./class/ServerQueue.class');
 const QueueMessage = require('./class/QueueMessage.class');
 const TrackFetcher = require('./class/TrackFetcher.class');
 const TrackResolver = require('./class/TrackResolver.class');
+const MusicFolder = require('./class/MusicFolder.class');
 
 const {
   Client,
@@ -65,7 +66,8 @@ client.once(Events.ClientReady, async function (client) {
     }]
   });
 
-  Components.music_folder_handler();
+  ServerQueue.clean_music_folder();
+  setInterval(ServerQueue.clean_music_folder, MusicFolder.clean_interval);
   QueueMessage.guild_file_handler(client);
   QueueMessage.reset_setups(guilds).then(function () {
     guilds.forEach(async guild_obj => {

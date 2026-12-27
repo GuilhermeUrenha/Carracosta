@@ -137,36 +137,4 @@ module.exports = class Components {
 
     return result;
   }
-
-  static music_folder_handler() {
-    const music_path = Components.music_path;
-    fs.mkdirSync(music_path, { recursive: true });
-
-    const now = Date.now();
-    const max_age = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
-
-    fs.readdir(music_path, (err, files) => {
-      if (err) return console.log(`Error reading directory: ${err.message}`);
-
-      let file_count = 0;
-      files.forEach(file => {
-        if (!file.endsWith('.opus')) return;
-        const file_path = path.join(music_path, file);
-
-        fs.stat(file_path, (err, stats) => {
-          if (err) return console.log(`Error retrieving stats for file ${file}: ${err.message}`);
-
-          const file_life = now - stats.birthtimeMs;
-          if (file_life > max_age) {
-            fs.unlink(file_path, (err) => {
-              if (err) console.log(`Error deleting file ${file}: ${err.message}`);
-              else file_count++;
-            });
-          }
-        });
-      });
-
-      if (file_count) console.log(`[Cleared: ${file_count}]`);
-    });
-  }
 };
