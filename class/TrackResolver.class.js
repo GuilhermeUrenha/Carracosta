@@ -5,6 +5,7 @@ const youtubedl = require('youtube-dl-exec');
 const Components = require('./Components.class.js');
 const TrackFetcher = require('./TrackFetcher.class.js');
 const TrackDownload = require('./TrackDownload.class.js');
+const DirectSource = require('./DirectSource.class.js');
 
 const YOUTUBE_HOSTS = ['youtube.com', 'youtu.be'];
 const AUDIO_FORMAT = 'bestaudio/best';
@@ -50,7 +51,7 @@ module.exports = class TrackResolver {
 
   static async search(query) {
     const result = await ytdlp(`ytsearch1:${query}`, { dumpSingleJson: true, format: AUDIO_FORMAT });
-    return (result.entries ?? []).filter(Boolean).map(TrackResolver.with_source_info);
+    return (result.entries ?? []).filter(Boolean).map(TrackResolver.with_direct_source);
   }
 
   static async youtube(url) {
@@ -71,7 +72,7 @@ module.exports = class TrackResolver {
     }
 
     const video = await ytdlp(url.href, { dumpSingleJson: true, noPlaylist: true, format: AUDIO_FORMAT });
-    return [TrackResolver.with_source_info(video)];
+    return [TrackResolver.with_direct_source(video)];
   }
 
   static async soundcloud(url) {
@@ -150,9 +151,8 @@ module.exports = class TrackResolver {
       .map(track => TrackResolver.from_deezer(track, album ?? track.album));
   }
 
-  static with_source_info(info) {
-    const { subtitles, automatic_captions, heatmap, ...source_info } = info;
-    return { ...TrackResolver.from_ytdlp(info), source_info };
+  static with_direct_source(info) {
+    return { ...TrackResolver.from_ytdlp(info), direct: DirectSource.from_info(info) };
   }
 
   static from_ytdlp(info) {
@@ -221,13 +221,11 @@ module.exports = class TrackResolver {
     ];
 
     if (fs.existsSync(COOKIES_PATH)) args.push('--cookies', COOKIES_PATH);
+    args.push('--', song.url);
 
-    // Reusing the details from the search saves a second, slow lookup.
-    if (song.source_info) args.push('--load-info-json', '-');
-    else args.push('--', song.url);
-
-    const download = new TrackDownload(song.file, youtubedl.constants.YOUTUBE_DL_PATH, args, song.source_info);
-    song.source_info = null;
+    // The direct address skips starting yt-dlp again. It expires, so it's only used once.
+    const download = new TrackDownload(song.file, youtubedl.constants.YOUTUBE_DL_PATH, args, song.direct);
+    song.direct = null;
 
     TrackResolver.downloads.set(song.file, download);
     download.finished.catch(() => null).then(() => TrackResolver.downloads.delete(song.file));

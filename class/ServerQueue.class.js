@@ -322,7 +322,7 @@ module.exports = class ServerQueue {
       dur_raw: ServerQueue.format_duration(track.duration),
       dur_sec: track.duration,
       thumb: track.thumb,
-      source_info: track.source_info ?? null,
+      direct: track.direct ?? null,
       chapters: track.chapters.map(c => ({ ...c, timestamp: ServerQueue.format_duration(c.seconds) })),
       chapter_index: 0,
       progress_marks: Array(ServerQueue.progress_size).fill(0).map((n, i) => (i * track.duration * 1000) / ServerQueue.progress_size),

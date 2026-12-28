@@ -1,8 +1,11 @@
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { EventEmitter } = require('node:events');
 const ffmpeg_static = require('ffmpeg-static');
+
+const DirectSource = require('./DirectSource.class.js');
 
 const FFMPEG_PATH = ffmpeg_static && fs.existsSync(ffmpeg_static) ? ffmpeg_static : 'ffmpeg';
 
@@ -13,7 +16,7 @@ module.exports = class TrackDownload extends EventEmitter {
   size = 0;
   done = false;
 
-  constructor(file, ytdlp_path, ytdlp_args, info = null) {
+  constructor(file, ytdlp_path, ytdlp_args, direct = null) {
     super();
     this.setMaxListeners(0);
 
@@ -26,13 +29,25 @@ module.exports = class TrackDownload extends EventEmitter {
       this.once('failed', reject);
     });
 
-    this.finished = this.run(ytdlp_path, ytdlp_args, info);
+    this.finished = this.run(ytdlp_path, ytdlp_args, direct);
     this.started.catch(() => null);
     this.finished.catch(() => null);
   }
 
-  async run(ytdlp_path, ytdlp_args, info) {
-    const ytdlp = spawn(ytdlp_path, ytdlp_args, { windowsHide: true });
+  static async open_direct(direct) {
+    if (!direct) return null;
+
+    try {
+      return await new DirectSource(direct).open();
+    } catch (error) {
+      console.error(`${error.message}. Using yt-dlp instead.`);
+      return null;
+    }
+  }
+
+  async run(ytdlp_path, ytdlp_args, direct) {
+    const direct_stream = await TrackDownload.open_direct(direct);
+    const ytdlp = direct_stream ? null : spawn(ytdlp_path, ytdlp_args, { windowsHide: true });
     const ffmpeg = spawn(FFMPEG_PATH, [
       '-loglevel', 'error',
       '-i', 'pipe:0',
@@ -55,10 +70,8 @@ module.exports = class TrackDownload extends EventEmitter {
     });
 
     // Broken pipes are expected when one of the programs stops early. The exit codes tell what went wrong.
-    ytdlp.stdin.on('error', () => null);
     ffmpeg.stdin.on('error', () => null);
-    ytdlp.stdout.pipe(ffmpeg.stdin);
-    ytdlp.stdin.end(info ? JSON.stringify(info) : '');
+    if (ytdlp) ytdlp.stdout.pipe(ffmpeg.stdin);
 
     try {
       const written = new Promise((resolve, reject) => {
@@ -67,7 +80,7 @@ module.exports = class TrackDownload extends EventEmitter {
       });
 
       await Promise.all([
-        TrackDownload.wait_exit(ytdlp, 'yt-dlp'),
+        ytdlp ? TrackDownload.wait_exit(ytdlp, 'yt-dlp') : pipeline(direct_stream, ffmpeg.stdin),
         TrackDownload.wait_exit(ffmpeg, 'ffmpeg'),
         written
       ]);
@@ -78,7 +91,7 @@ module.exports = class TrackDownload extends EventEmitter {
       this.done = true;
       this.emit('finish');
     } catch (error) {
-      ytdlp.kill();
+      ytdlp?.kill();
       ffmpeg.kill();
       this.done = true;
       this.emit('failed', error);
