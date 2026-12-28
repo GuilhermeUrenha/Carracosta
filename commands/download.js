@@ -31,7 +31,7 @@ module.exports = {
 
     if (!fs.existsSync(queue.song.file)) {
       return interaction.reply({
-        content: 'Failed to fetch file.',
+        content: 'The song is still downloading. Try again in a moment.',
         flags: MessageFlags.Ephemeral
       });
     }

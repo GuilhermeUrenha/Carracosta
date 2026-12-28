@@ -4,8 +4,10 @@ const youtubedl = require('youtube-dl-exec');
 
 const Components = require('./Components.class.js');
 const TrackFetcher = require('./TrackFetcher.class.js');
+const TrackDownload = require('./TrackDownload.class.js');
 
 const YOUTUBE_HOSTS = ['youtube.com', 'youtu.be'];
+const AUDIO_FORMAT = 'bestaudio/best';
 const COOKIES_PATH = path.resolve(__dirname, '../.data/cookies.txt');
 
 function matches_host(hostname, domain) {
@@ -47,8 +49,8 @@ module.exports = class TrackResolver {
   }
 
   static async search(query) {
-    const result = await ytdlp(`ytsearch1:${query}`, { dumpSingleJson: true, flatPlaylist: true });
-    return (result.entries ?? []).filter(Boolean).map(TrackResolver.from_ytdlp);
+    const result = await ytdlp(`ytsearch1:${query}`, { dumpSingleJson: true, format: AUDIO_FORMAT });
+    return (result.entries ?? []).filter(Boolean).map(TrackResolver.with_source_info);
   }
 
   static async youtube(url) {
@@ -68,8 +70,8 @@ module.exports = class TrackResolver {
         .map(TrackResolver.from_ytdlp);
     }
 
-    const video = await ytdlp(url.href, { dumpSingleJson: true, noPlaylist: true });
-    return [TrackResolver.from_ytdlp(video)];
+    const video = await ytdlp(url.href, { dumpSingleJson: true, noPlaylist: true, format: AUDIO_FORMAT });
+    return [TrackResolver.with_source_info(video)];
   }
 
   static async soundcloud(url) {
@@ -148,6 +150,11 @@ module.exports = class TrackResolver {
       .map(track => TrackResolver.from_deezer(track, album ?? track.album));
   }
 
+  static with_source_info(info) {
+    const { subtitles, automatic_captions, heatmap, ...source_info } = info;
+    return { ...TrackResolver.from_ytdlp(info), source_info };
+  }
+
   static from_ytdlp(info) {
     return {
       id: `${info.extractor_key ?? info.ie_key ?? 'yt'}-${info.id}`,
@@ -200,21 +207,30 @@ module.exports = class TrackResolver {
   }
 
   static download(song) {
-    if (TrackResolver.downloads.has(song.file)) return TrackResolver.downloads.get(song.file);
-    if (fs.existsSync(song.file)) return Promise.resolve();
+    const active_download = TrackResolver.downloads.get(song.file);
+    if (active_download) return active_download;
 
-    const download = ytdlp(song.url, {
-      format: 'bestaudio/best',
-      extractAudio: true,
-      audioFormat: 'opus',
-      matchFilter: '!is_live',
-      noPlaylist: true,
-      output: path.join(Components.music_path, `${TrackResolver.file_name(song.id)}.%(ext)s`)
-    }).then(() => {
-      if (!fs.existsSync(song.file)) throw new Error(`No audio downloaded for "${song.title}".`);
-    }).finally(() => TrackResolver.downloads.delete(song.file));
+    const args = [
+      '--quiet',
+      '--no-warnings',
+      '--no-playlist',
+      '--js-runtimes', `node:${process.execPath}`,
+      '--format', AUDIO_FORMAT,
+      '--match-filter', '!is_live',
+      '--output', '-'
+    ];
+
+    if (fs.existsSync(COOKIES_PATH)) args.push('--cookies', COOKIES_PATH);
+
+    // Reusing the details from the search saves a second, slow lookup.
+    if (song.source_info) args.push('--load-info-json', '-');
+    else args.push('--', song.url);
+
+    const download = new TrackDownload(song.file, youtubedl.constants.YOUTUBE_DL_PATH, args, song.source_info);
+    song.source_info = null;
 
     TrackResolver.downloads.set(song.file, download);
+    download.finished.catch(() => null).then(() => TrackResolver.downloads.delete(song.file));
     return download;
   }
 }

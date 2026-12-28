@@ -347,6 +347,7 @@ client.on(Events.MessageCreate, async message => {
   const reply = text => message.channel.send(`<@${message.member.id}> ${text}`).then(QueueMessage.delete_message_timeout);
   message.channel.sendTyping().catch(console.error);
 
+  const start_time = Date.now();
   let tracks;
   try {
     tracks = await TrackResolver.resolve(message.content);
@@ -357,6 +358,7 @@ client.on(Events.MessageCreate, async message => {
 
   if (!tracks) return reply('Invalid source provided.');
   if (!tracks.length) return reply('No results found.');
+  console.log(`[Found: ${tracks.length} in ${((Date.now() - start_time) / 1000).toFixed(1)}s]`);
 
   const songs = tracks.map(track => ServerQueue.format_song(track));
   ServerQueue.set_queue(message, {}, songs);

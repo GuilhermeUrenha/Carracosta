@@ -18,7 +18,7 @@ module.exports = class MusicFolder {
     fs.mkdirSync(Components.music_path, { recursive: true });
 
     return fs.readdirSync(Components.music_path)
-      .filter(name => name.endsWith('.opus'))
+      .filter(name => name.endsWith('.opus') || name.endsWith('.part'))
       .map(name => {
         const file = path.join(Components.music_path, name);
         const { size, mtimeMs } = fs.statSync(file);

@@ -3,7 +3,7 @@ Music / Radio player Discord bot.
 
 ## Setup
 
-Requires Node.js 22.12+ and `ffmpeg` / `ffprobe` on the PATH.
+Requires Node.js 22.12+.
 
 1. `npm install`
 2. Create `.env`:
@@ -37,7 +37,7 @@ Each server's queue is saved to `json/queues.json`. After a restart or crash, th
 
 ### YouTube cookies
 
-Songs are downloaded with `yt-dlp` and played from the `music` folder.
+Songs are downloaded with `yt-dlp` and start playing while they download. The finished file stays in the `music` folder.
 If YouTube asks to sign in, export the cookies in Netscape format to `.data/cookies.txt`. The bot picks the file up without a restart.
 The old `.data/youtube.data` is no longer used.
 

@@ -89,7 +89,8 @@ module.exports = class ServerQueue {
 
     this.player = voice.createAudioPlayer({
       behaviors: {
-        noSubscriber: voice.NoSubscriberBehavior.Pause
+        noSubscriber: voice.NoSubscriberBehavior.Pause,
+        maxMissedFrames: 250
       }
     });
 
@@ -321,6 +322,7 @@ module.exports = class ServerQueue {
       dur_raw: ServerQueue.format_duration(track.duration),
       dur_sec: track.duration,
       thumb: track.thumb,
+      source_info: track.source_info ?? null,
       chapters: track.chapters.map(c => ({ ...c, timestamp: ServerQueue.format_duration(c.seconds) })),
       chapter_index: 0,
       progress_marks: Array(ServerQueue.progress_size).fill(0).map((n, i) => (i * track.duration * 1000) / ServerQueue.progress_size),
@@ -345,7 +347,9 @@ module.exports = class ServerQueue {
   }
 
   static clean_music_folder() {
-    const files_in_use = new Set(TrackResolver.downloads.keys());
+    const files_in_use = new Set();
+    for (const download of TrackResolver.downloads.values())
+      files_in_use.add(download.file).add(download.part_file);
 
     for (const queue of ServerQueue.queueMap.values())
       queue.songs.forEach(song => files_in_use.add(song.file));
@@ -357,17 +361,34 @@ module.exports = class ServerQueue {
     }
   }
 
-  async download_song(song) {
-    const is_new = !fs.existsSync(song.file);
-    await TrackResolver.download(song);
+  static download_song(song) {
+    const is_active = TrackResolver.downloads.has(song.file);
+    const download = TrackResolver.download(song);
 
-    MusicFolder.touch(song.file);
-    if (is_new) ServerQueue.clean_music_folder();
+    if (!is_active) download.finished.then(ServerQueue.clean_music_folder).catch(() => null);
+    return download;
+  }
+
+  // Finished songs play from the file, new ones start as soon as the first seconds arrive.
+  static async open_song(song) {
+    if (fs.existsSync(song.file)) {
+      MusicFolder.touch(song.file);
+      return fs.createReadStream(song.file);
+    }
+
+    const start_time = Date.now();
+    const download = ServerQueue.download_song(song);
+    await download.started;
+
+    console.log(`[Started: "${song.title}" in ${((Date.now() - start_time) / 1000).toFixed(1)}s]`);
+    return download.create_stream();
   }
 
   prepare_song(song) {
-    if (!this.prepared_songs.has(song.id))
-      this.prepared_songs.set(song.id, this.download_song(song));
+    if (!this.prepared_songs.has(song.id)) {
+      const download = fs.existsSync(song.file) ? Promise.resolve() : ServerQueue.download_song(song).finished;
+      this.prepared_songs.set(song.id, download);
+    }
 
     return this.prepared_songs.get(song.id);
   }
@@ -411,11 +432,10 @@ module.exports = class ServerQueue {
     }
 
     try {
-      await this.prepare_song(song);
-      if (this.loading_song !== song) return;
+      const stream = await ServerQueue.open_song(song);
+      if (this.loading_song !== song) return stream.destroy();
 
-      MusicFolder.touch(song.file);
-      const resource = voice.createAudioResource(fs.createReadStream(song.file), {
+      const resource = voice.createAudioResource(stream, {
         inputType: voice.StreamType.OggOpus
       });
 
