@@ -16,7 +16,7 @@ module.exports = class TrackDownload extends EventEmitter {
   size = 0;
   done = false;
 
-  constructor(file, ytdlp_path, ytdlp_args, direct = null) {
+  constructor(file, ytdlp_path, ytdlp_args, info = null) {
     super();
     this.setMaxListeners(0);
 
@@ -29,12 +29,13 @@ module.exports = class TrackDownload extends EventEmitter {
       this.once('failed', reject);
     });
 
-    this.finished = this.run(ytdlp_path, ytdlp_args, direct);
+    this.finished = this.run(ytdlp_path, ytdlp_args, info);
     this.started.catch(() => null);
     this.finished.catch(() => null);
   }
 
-  static async open_direct(direct) {
+  static async open_direct(info) {
+    const direct = info && DirectSource.from_info(info);
     if (!direct) return null;
 
     try {
@@ -45,8 +46,8 @@ module.exports = class TrackDownload extends EventEmitter {
     }
   }
 
-  async run(ytdlp_path, ytdlp_args, direct) {
-    const direct_stream = await TrackDownload.open_direct(direct);
+  async run(ytdlp_path, ytdlp_args, info) {
+    const direct_stream = await TrackDownload.open_direct(info);
     const ytdlp = direct_stream ? null : spawn(ytdlp_path, ytdlp_args, { windowsHide: true });
     const ffmpeg = spawn(FFMPEG_PATH, [
       '-loglevel', 'error',
@@ -71,7 +72,12 @@ module.exports = class TrackDownload extends EventEmitter {
 
     // Broken pipes are expected when one of the programs stops early. The exit codes tell what went wrong.
     ffmpeg.stdin.on('error', () => null);
-    if (ytdlp) ytdlp.stdout.pipe(ffmpeg.stdin);
+
+    if (ytdlp) {
+      ytdlp.stdin.on('error', () => null);
+      ytdlp.stdin.end(info ? JSON.stringify(info) : '');
+      ytdlp.stdout.pipe(ffmpeg.stdin);
+    }
 
     try {
       const written = new Promise((resolve, reject) => {
