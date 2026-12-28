@@ -7,30 +7,40 @@ const {
 const Components = require('./Components.class.js');
 
 module.exports = class TrackFetcher {
-  static async refresh_access_token() {
-    if (!Components.spotify_data) throw new Error('Missing .data/spotify.data');
-    if (Components.spotify_data.access_token && Date.now() < Components.spotify_data.expiry) return;
-
-    const url = 'https://accounts.spotify.com/api/token';
-    const { refresh_token } = Components.spotify_data;
+  static request_token() {
+    const { client_id, client_secret, refresh_token } = Components.spotify_data;
     const body = new URLSearchParams(refresh_token
       ? { grant_type: 'refresh_token', refresh_token }
       : { grant_type: 'client_credentials' });
 
-    const response = await fetch(url, {
+    return fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       body: body.toString(),
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'Authorization': `Basic ${Buffer.from(`${Components.spotify_data.client_id}:${Components.spotify_data.client_secret}`).toString('base64')}`,
+        'Authorization': `Basic ${Buffer.from(`${client_id}:${client_secret}`).toString('base64')}`,
       },
     });
+  }
+
+  static async refresh_access_token() {
+    if (!Components.spotify_data) throw new Error('Missing .data/spotify.data');
+    if (Components.spotify_data.access_token && Date.now() < Components.spotify_data.expiry) return;
+
+    let response = await TrackFetcher.request_token();
+
+    if (!response.ok && Components.spotify_data.refresh_token) {
+      const { error } = await response.json();
+      if (error !== 'invalid_grant') throw new Error(`Spotify login: ${error}`);
+
+      console.log('[Spotify user login expired. Using the app login.]');
+      delete Components.spotify_data.refresh_token;
+      response = await TrackFetcher.request_token();
+    }
 
     if (!response.ok) {
-      console.error(`Failed to refresh token: ${response.status} ${response.statusText}`);
-      const error = await response.json();
-      console.error(error);
-      return;
+      const { error } = await response.json();
+      throw new Error(`Spotify login: ${error}. Check client_id and client_secret.`);
     }
 
     const data = await response.json();

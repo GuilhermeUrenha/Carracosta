@@ -14,7 +14,7 @@ Requires Node.js 22.12+.
    musicMaxGb=2
    ```
 3. Add `json/radio.json` and `json/emotes.json`.
-4. Optional, for Spotify links: `.data/spotify.data` with `client_id`, `client_secret` and (if you have one) `refresh_token`.
+4. Optional, for Spotify links: `.data/spotify.data` with `client_id` and `client_secret`. A `refresh_token` is optional and expires after 6 months.
 5. `npm run slash` to register the commands, then `npm start`.
 
 ### Running in the background
