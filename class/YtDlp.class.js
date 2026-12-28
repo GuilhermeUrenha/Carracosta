@@ -12,6 +12,10 @@ module.exports = class YtDlp {
   static max_idle_time = 6 * 60 * 60 * 1000;
   static waiting = null;
 
+  // This client gives the same audio without having to run YouTube's scripts.
+  static light_args = ['--extractor-args', 'youtube:player_client=visionos'];
+  static final_errors = /video unavailable|private video|has been removed|not available in your country/i;
+
   static base_args() {
     const args = [
       '--no-warnings',
@@ -28,10 +32,12 @@ module.exports = class YtDlp {
     return fs.statSync(COOKIES_PATH, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   }
 
-  static start() {
+  static start(is_light) {
     const args = [...YtDlp.base_args(), '--quiet', '--dump-single-json', '--playlist-items', '1', '--batch-file', '-'];
+    if (is_light) args.push(...YtDlp.light_args);
+
     const child = spawn(YtDlp.binary, args, { windowsHide: true });
-    const lookup = { child, cookies_date: YtDlp.cookies_date() };
+    const lookup = { child, is_light, cookies_date: YtDlp.cookies_date() };
 
     lookup.result = new Promise((resolve, reject) => {
       const output = [];
@@ -61,7 +67,8 @@ module.exports = class YtDlp {
   static warm_up() {
     if (YtDlp.waiting) return;
 
-    const lookup = YtDlp.start();
+    // The light client doesn't support cookies.
+    const lookup = YtDlp.start(!YtDlp.cookies_date());
     YtDlp.waiting = lookup;
 
     // Replaced from time to time, since Windows may clean the temporary files it depends on.
@@ -87,13 +94,22 @@ module.exports = class YtDlp {
   static async lookup(url) {
     if (YtDlp.waiting && YtDlp.waiting.cookies_date !== YtDlp.cookies_date()) YtDlp.discard();
 
-    const lookup = YtDlp.take_waiting() ?? YtDlp.start();
-    lookup.child.stdin.end(`${new URL(url).href}\n`);
+    const lookup = YtDlp.take_waiting() ?? YtDlp.start(!YtDlp.cookies_date());
 
     try {
-      return await lookup.result;
+      return await YtDlp.send(lookup, url);
+    } catch (error) {
+      if (!lookup.is_light || YtDlp.final_errors.test(error.message)) throw error;
+
+      console.error(`Light lookup failed, trying the full one. ${error.message}`);
+      return await YtDlp.send(YtDlp.start(false), url);
     } finally {
       YtDlp.warm_up();
     }
+  }
+
+  static send(lookup, url) {
+    lookup.child.stdin.end(`${new URL(url).href}\n`);
+    return lookup.result;
   }
 }
