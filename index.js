@@ -9,6 +9,7 @@ const QueueMessage = require('./class/QueueMessage.class');
 const TrackFetcher = require('./class/TrackFetcher.class');
 const TrackResolver = require('./class/TrackResolver.class');
 const MusicFolder = require('./class/MusicFolder.class');
+const YtDlp = require('./class/YtDlp.class');
 
 const {
   Client,
@@ -66,6 +67,7 @@ client.once(Events.ClientReady, async function (client) {
     }]
   });
 
+  YtDlp.warm_up();
   QueueMessage.guild_file_handler(client);
   await QueueMessage.reset_setups(guilds);
   await Promise.all(guilds.map(resume_guild));

@@ -5,9 +5,10 @@ const youtubedl = require('youtube-dl-exec');
 const Components = require('./Components.class.js');
 const TrackFetcher = require('./TrackFetcher.class.js');
 const TrackDownload = require('./TrackDownload.class.js');
+const YtDlp = require('./YtDlp.class.js');
 
 const YOUTUBE_HOSTS = ['youtube.com', 'youtu.be'];
-const AUDIO_FORMAT = 'bestaudio/best';
+const VIDEOS_ONLY = 'EgIQAfABAQ==';
 const COOKIES_PATH = path.resolve(__dirname, '../.data/cookies.txt');
 
 function matches_host(hostname, domain) {
@@ -21,7 +22,7 @@ function ytdlp(url, flags) {
     ...flags
   };
 
-  if (fs.existsSync(COOKIES_PATH)) options.cookies = COOKIES_PATH;
+  if (YtDlp.cookies_date()) options.cookies = COOKIES_PATH;
   return youtubedl(url, options);
 }
 
@@ -49,7 +50,8 @@ module.exports = class TrackResolver {
   }
 
   static async search(query) {
-    const result = await ytdlp(`ytsearch1:${query}`, { dumpSingleJson: true, format: AUDIO_FORMAT });
+    const search = new URLSearchParams({ search_query: query, sp: VIDEOS_ONLY });
+    const result = await YtDlp.lookup(`https://www.youtube.com/results?${search}`);
     return (result.entries ?? []).filter(Boolean).map(TrackResolver.with_source_info);
   }
 
@@ -70,7 +72,7 @@ module.exports = class TrackResolver {
         .map(TrackResolver.from_ytdlp);
     }
 
-    const video = await ytdlp(url.href, { dumpSingleJson: true, noPlaylist: true, format: AUDIO_FORMAT });
+    const video = await YtDlp.lookup(url.href);
     return [TrackResolver.with_source_info(video)];
   }
 
@@ -210,23 +212,13 @@ module.exports = class TrackResolver {
     const active_download = TrackResolver.downloads.get(song.file);
     if (active_download) return active_download;
 
-    const args = [
-      '--quiet',
-      '--no-warnings',
-      '--no-playlist',
-      '--js-runtimes', `node:${process.execPath}`,
-      '--format', AUDIO_FORMAT,
-      '--match-filter', '!is_live',
-      '--output', '-'
-    ];
-
-    if (fs.existsSync(COOKIES_PATH)) args.push('--cookies', COOKIES_PATH);
+    const args = [...YtDlp.base_args(), '--quiet', '--match-filter', '!is_live', '--output', '-'];
 
     // The details from the lookup save a second, slow one. They expire, so they're only used once.
     if (song.source_info) args.push('--load-info-json', '-');
     else args.push('--', song.url);
 
-    const download = new TrackDownload(song.file, youtubedl.constants.YOUTUBE_DL_PATH, args, song.source_info);
+    const download = new TrackDownload(song.file, YtDlp.binary, args, song.source_info);
     song.source_info = null;
 
     TrackResolver.downloads.set(song.file, download);
