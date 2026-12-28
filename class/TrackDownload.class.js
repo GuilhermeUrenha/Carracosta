@@ -16,7 +16,7 @@ module.exports = class TrackDownload extends EventEmitter {
   size = 0;
   done = false;
 
-  constructor(file, ytdlp_path, ytdlp_args, info = null) {
+  constructor(file, ytdlp_path, ytdlp_args, info_promise) {
     super();
     this.setMaxListeners(0);
 
@@ -29,13 +29,13 @@ module.exports = class TrackDownload extends EventEmitter {
       this.once('failed', reject);
     });
 
-    this.finished = this.run(ytdlp_path, ytdlp_args, info);
+    this.finished = this.run(ytdlp_path, ytdlp_args, info_promise);
     this.started.catch(() => null);
     this.finished.catch(() => null);
   }
 
   static async open_direct(info) {
-    const direct = info && DirectSource.from_info(info);
+    const direct = DirectSource.from_info(info);
     if (!direct) return null;
 
     try {
@@ -46,7 +46,16 @@ module.exports = class TrackDownload extends EventEmitter {
     }
   }
 
-  async run(ytdlp_path, ytdlp_args, info) {
+  async run(ytdlp_path, ytdlp_args, info_promise) {
+    let info;
+    try {
+      info = await info_promise;
+    } catch (error) {
+      this.done = true;
+      this.emit('failed', error);
+      throw error;
+    }
+
     const direct_stream = await TrackDownload.open_direct(info);
     const ytdlp = direct_stream ? null : spawn(ytdlp_path, ytdlp_args, { windowsHide: true });
     const ffmpeg = spawn(FFMPEG_PATH, [
@@ -75,7 +84,7 @@ module.exports = class TrackDownload extends EventEmitter {
 
     if (ytdlp) {
       ytdlp.stdin.on('error', () => null);
-      ytdlp.stdin.end(info ? JSON.stringify(info) : '');
+      ytdlp.stdin.end(JSON.stringify(info));
       ytdlp.stdout.pipe(ffmpeg.stdin);
     }
 

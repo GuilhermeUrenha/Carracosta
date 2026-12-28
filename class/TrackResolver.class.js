@@ -9,6 +9,7 @@ const YtDlp = require('./YtDlp.class.js');
 
 const YOUTUBE_HOSTS = ['youtube.com', 'youtu.be'];
 const VIDEOS_ONLY = 'EgIQAfABAQ==';
+const SEARCH_PREFIX = 'ytsearch1:';
 const COOKIES_PATH = path.resolve(__dirname, '../.data/cookies.txt');
 
 function matches_host(hostname, domain) {
@@ -49,10 +50,15 @@ module.exports = class TrackResolver {
     return null;
   }
 
-  static async search(query) {
+  static async search_youtube(query) {
     const search = new URLSearchParams({ search_query: query, sp: VIDEOS_ONLY });
     const result = await YtDlp.lookup(`https://www.youtube.com/results?${search}`);
-    return (result.entries ?? []).filter(Boolean).map(TrackResolver.with_source_info);
+    return (result.entries ?? []).filter(Boolean);
+  }
+
+  static async search(query) {
+    const results = await TrackResolver.search_youtube(query);
+    return results.map(TrackResolver.with_source_info);
   }
 
   static async youtube(url) {
@@ -175,7 +181,7 @@ module.exports = class TrackResolver {
     return {
       id,
       title: `${artist_names} - ${name}`,
-      url: `ytsearch1:${artist_names} ${name} provided to youtube`,
+      url: `${SEARCH_PREFIX}${artist_names} ${name} provided to youtube`,
       duration: Math.round(duration),
       thumb: thumb ?? null,
       chapters: []
@@ -204,6 +210,15 @@ module.exports = class TrackResolver {
     });
   }
 
+  // Tracks from Spotify, Deezer and playlists don't have their audio details yet.
+  static async find_source(url) {
+    if (!url.startsWith(SEARCH_PREFIX)) return YtDlp.lookup(url);
+
+    const [info] = await TrackResolver.search_youtube(url.slice(SEARCH_PREFIX.length));
+    if (!info) throw new Error('No results on YouTube.');
+    return info;
+  }
+
   static file_name(id) {
     return id.replace(/[^\w-]/g, '_');
   }
@@ -212,14 +227,13 @@ module.exports = class TrackResolver {
     const active_download = TrackResolver.downloads.get(song.file);
     if (active_download) return active_download;
 
-    const args = [...YtDlp.base_args(), '--quiet', '--match-filter', '!is_live', '--output', '-'];
+    const args = [...YtDlp.base_args(), '--quiet', '--match-filter', '!is_live', '--load-info-json', '-', '--output', '-'];
 
-    // The details from the lookup save a second, slow one. They expire, so they're only used once.
-    if (song.source_info) args.push('--load-info-json', '-');
-    else args.push('--', song.url);
-
-    const download = new TrackDownload(song.file, YtDlp.binary, args, song.source_info);
+    // Details from an earlier lookup expire, so they're only used once.
+    const info = song.source_info ?? TrackResolver.find_source(song.url);
     song.source_info = null;
+
+    const download = new TrackDownload(song.file, YtDlp.binary, args, info);
 
     TrackResolver.downloads.set(song.file, download);
     download.finished.catch(() => null).then(() => TrackResolver.downloads.delete(song.file));
