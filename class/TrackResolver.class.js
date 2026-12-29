@@ -227,7 +227,7 @@ module.exports = class TrackResolver {
     const active_download = TrackResolver.downloads.get(song.file);
     if (active_download) return active_download;
 
-    const args = [...YtDlp.base_args(), '--quiet', '--match-filter', '!is_live', '--load-info-json', '-', '--output', '-'];
+    const args = [...YtDlp.base_args(), '--quiet', '--match-filter', '!is_live', '--output', '-'];
 
     // Details from an earlier lookup expire, so they're only used once.
     const info = song.source_info ?? TrackResolver.find_source(song.url);

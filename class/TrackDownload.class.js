@@ -34,16 +34,26 @@ module.exports = class TrackDownload extends EventEmitter {
     this.finished.catch(() => null);
   }
 
-  static async open_direct(info) {
+  static async open_source(ytdlp_path, ytdlp_args, info) {
     const direct = DirectSource.from_info(info);
-    if (!direct) return null;
+
+    // Without a direct address (such as SoundCloud's), yt-dlp downloads from the details already found.
+    if (!direct) {
+      const ytdlp = spawn(ytdlp_path, [...ytdlp_args, '--load-info-json', '-'], { windowsHide: true });
+      ytdlp.stdin.on('error', () => null);
+      ytdlp.stdin.end(JSON.stringify(info));
+      return { ytdlp };
+    }
 
     try {
-      return await new DirectSource(direct).open();
+      return { direct_stream: await new DirectSource(direct).open() };
     } catch (error) {
-      console.error(`${error.message}. Using yt-dlp instead.`);
-      return null;
+      console.error(`${error.message} for "${info.title}". Looking it up again with yt-dlp.`);
     }
+
+    // A refused address stays refused, so this gets a new one.
+    const ytdlp = spawn(ytdlp_path, [...ytdlp_args, '--', info.webpage_url], { windowsHide: true });
+    return { ytdlp };
   }
 
   async run(ytdlp_path, ytdlp_args, info_promise) {
@@ -56,8 +66,7 @@ module.exports = class TrackDownload extends EventEmitter {
       throw error;
     }
 
-    const direct_stream = await TrackDownload.open_direct(info);
-    const ytdlp = direct_stream ? null : spawn(ytdlp_path, ytdlp_args, { windowsHide: true });
+    const { ytdlp, direct_stream } = await TrackDownload.open_source(ytdlp_path, ytdlp_args, info);
     const ffmpeg = spawn(FFMPEG_PATH, [
       '-loglevel', 'error',
       '-i', 'pipe:0',
@@ -82,11 +91,7 @@ module.exports = class TrackDownload extends EventEmitter {
     // Broken pipes are expected when one of the programs stops early. The exit codes tell what went wrong.
     ffmpeg.stdin.on('error', () => null);
 
-    if (ytdlp) {
-      ytdlp.stdin.on('error', () => null);
-      ytdlp.stdin.end(JSON.stringify(info));
-      ytdlp.stdout.pipe(ffmpeg.stdin);
-    }
+    if (ytdlp) ytdlp.stdout.pipe(ffmpeg.stdin);
 
     try {
       const written = new Promise((resolve, reject) => {
