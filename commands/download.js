@@ -6,7 +6,6 @@ const {
 } = require('discord.js');
 
 const fs = require('node:fs');
-const sanitize_filename = require('../dlp_sanitize');
 const ServerQueue = require('../class/ServerQueue.class');
 
 module.exports = {
@@ -36,8 +35,8 @@ module.exports = {
       });
     }
 
-    const title = sanitize_filename(queue.song.title);
-    const attachment = new AttachmentBuilder(queue.song.file, { name: `${title}.opus` });
+    const file_name = queue.song.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'song';
+    const attachment = new AttachmentBuilder(queue.song.file, { name: `${file_name}.opus` });
     return interaction.reply({
       files: [attachment],
       flags: MessageFlags.Ephemeral

@@ -5,11 +5,12 @@ require('dotenv').config();
 const Components = require('./class/Components.class');
 const ServerQueue = require('./class/ServerQueue.class');
 const QueueMessage = require('./class/QueueMessage.class');
-const TrackResolver = require('./class/TrackResolver.class');
 const MusicFolder = require('./class/MusicFolder.class');
 const YtDlp = require('./class/YtDlp.class');
 const Song = require('./class/Song.class');
 const handle_button = require('./handlers/buttons');
+const handle_message = require('./handlers/messages');
+const handle_voice_state = require('./handlers/voice_state');
 
 const {
   Client,
@@ -122,70 +123,5 @@ function handle_station(interaction) {
   if (station) ServerQueue.play_radio(interaction, Song.from_station(station));
 }
 
-// Connect / Disconnect
-client.on(Events.VoiceStateUpdate, (oldState, newState) => {
-  const queue = ServerQueue.queueMap.get(oldState.guild.id) ?? ServerQueue.queueMap.get(newState.guild.id)
-
-  if (!queue) return;
-  if (![oldState.channelId, newState.channelId].includes(queue.voice_channel.id)) return;
-
-  const self = newState.id == process.env.clientId;
-  const channel_change = oldState.channelId && newState.channelId && oldState.channelId !== newState.channelId;
-  const channel_leave = oldState.channelId && !newState.channelId;
-
-  if (self) {
-    if (channel_change) {
-      queue.voice_channel = newState.channel;
-      queue.setup_connection();
-      queue.save();
-    }
-
-    if (channel_leave) queue.destroy();
-  }
-
-  if (!self) {
-    if (channel_change || channel_leave) {
-      const members = queue.voice_channel.members.filter(m => !m.user.bot).size;
-      if (!members) queue.destroy();
-    }
-  }
-});
-
-// Message
-client.on(Events.MessageCreate, async message => {
-  if (message.author.bot) return;
-  if (message.member.user.id === process.env.clientId) return;
-
-  const guild = Components.guildMap.get(message.guildId);
-  if (!guild || guild.channelId !== message.channelId) return;
-
-  message.delete().catch(console.error);
-  if (!message.content.trim().length) return;
-
-  const queue = ServerQueue.queueMap.get(message.guildId);
-  const voice_channel = message.member?.voice?.channel;
-  if (!ServerQueue.check_user_queue(queue, voice_channel, message)) return;
-
-  const permissions = voice_channel.permissionsFor(message.client.user);
-  if (!permissions || !permissions.has(ServerQueue.connect_permissions))
-    return message.channel.send(`<@${message.member.id}> Unable to enter/speak in voice.`).then(QueueMessage.delete_message_timeout);
-
-  const reply = text => message.channel.send(`<@${message.member.id}> ${text}`).then(QueueMessage.delete_message_timeout);
-  message.channel.sendTyping().catch(console.error);
-
-  const start_time = Date.now();
-  let tracks;
-  try {
-    tracks = await TrackResolver.resolve(message.content);
-  } catch (error) {
-    console.error(error);
-    return reply('Could not load this link.');
-  }
-
-  if (!tracks) return reply('Invalid source provided.');
-  if (!tracks.length) return reply('No results found.');
-  console.log(`[Found: ${tracks.length} in ${((Date.now() - start_time) / 1000).toFixed(1)}s]`);
-
-  const songs = tracks.map(track => Song.from_track(track));
-  ServerQueue.play_songs(message, songs);
-});
+client.on(Events.VoiceStateUpdate, handle_voice_state);
+client.on(Events.MessageCreate, handle_message);
