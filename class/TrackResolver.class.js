@@ -219,10 +219,6 @@ module.exports = class TrackResolver {
     return info;
   }
 
-  static file_name(id) {
-    return id.replace(/[^\w-]/g, '_');
-  }
-
   static download(song) {
     const active_download = TrackResolver.downloads.get(song.file);
     if (active_download) return active_download;

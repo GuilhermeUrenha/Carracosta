@@ -1,9 +1,5 @@
 const fs = require('node:fs');
 
-const {
-  ButtonStyle,
-} = require('discord.js');
-
 const Components = require('./Components.class.js');
 
 module.exports = class TrackFetcher {
@@ -67,66 +63,5 @@ module.exports = class TrackFetcher {
 
     if (!response.ok) throw new Error(`Spotify: ${response.status} on ${endpoint}`);
     return response.json();
-  }
-
-  static async get_available_genres() {
-    await TrackFetcher.refresh_access_token();
-
-    const url = 'https://api.spotify.com/v1/recommendations/available-genre-seeds';
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${Components.spotify_data.access_token}`,
-      },
-    });
-
-    if (!response.ok) return console.error(`HTTP error! Status: ${response.status}`);
-    return response.json();
-  }
-
-  static async get_recommendations(song, limit = 4) {
-    await TrackFetcher.refresh_access_token();
-
-    const url = `https://api.spotify.com/v1/search?q=${encodeURIComponent(song.title)}&type=track&limit=1`;
-    const search_response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${Components.spotify_data.access_token}`,
-      },
-    });
-
-    if (!search_response.ok) return console.error(`HTTP error! Status: ${search_response.status}`);
-    const search_data = await search_response.json();
-    const [track] = search_data.tracks.items;
-    if (!track) return console.log('No track found for the given name.');
-
-    const rec_response = await fetch(`https://api.spotify.com/v1/recommendations?seed_tracks=${track.id}&limit=${limit}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${Components.spotify_data.access_token}`,
-      },
-    });
-
-    if (!rec_response.ok) return console.error(`Recommendations API error: ${rec_response.status}`);
-    return rec_response.json();
-  }
-
-  static async build_track_options(song) {
-    try {
-      const { tracks } = await TrackFetcher.get_recommendations(song);
-      const options = tracks.map(function (track) {
-        const artists = track.artists.map(artist => artist.name);
-        const button = Components.newButton(`track-${track.id}`, false, Components.truncate(`${track.name} - ${artists.join(', ')}`), ButtonStyle.Success);
-        return Components.newRow([button]);
-      });
-      const refresh = Components.newRow([Components.newButton('refresh', false)]);
-
-      return { components: [...options, refresh] };
-    } catch (error) {
-      return { content: 'No recommendations possible.' };
-    }
   }
 }

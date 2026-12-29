@@ -1,11 +1,8 @@
 const fs = require('node:fs');
 const voice = require('@discordjs/voice');
-const path = require('node:path');
 const EventEmitter = require('node:events');
 
 const {
-  ActionRowBuilder,
-  EmbedBuilder,
   PermissionsBitField,
   BaseInteraction,
   StringSelectMenuInteraction,
@@ -13,12 +10,12 @@ const {
   MessageFlags,
 } = require('discord.js');
 
-const Components = require('./Components.class.js');
 const QueueMessage = require('./QueueMessage.class.js');
-const TrackFetcher = require('./TrackFetcher.class.js');
 const TrackResolver = require('./TrackResolver.class.js');
 const MusicFolder = require('./MusicFolder.class.js');
 const QueueStore = require('./QueueStore.class.js');
+const QueueView = require('./QueueView.class.js');
+const Song = require('./Song.class.js');
 
 module.exports = class ServerQueue {
   static queueMap = new Map();
@@ -27,18 +24,13 @@ module.exports = class ServerQueue {
   static repeat_all = 1;
   static repeat_single = 2;
 
-  static auto_queue_off = 0;
-  static auto_queue_on = 1;
-
   static connect_permissions = [PermissionsBitField.Flags.Connect, PermissionsBitField.Flags.Speak];
-  static progress_size = 15;
+  static progress_interval = 5000;
 
   connection = null;
   player = null;
 
   repeat = ServerQueue.repeat_off;
-  auto_queue = ServerQueue.auto_queue_off;
-  auto_queue_message = null;
   player_interval = null;
 
   songs = [];
@@ -60,32 +52,23 @@ module.exports = class ServerQueue {
   }
 
   get channel() {
-    try {
-      return this.queue_message?.channel;
-    } catch (error) {
-      this.destroy(error);
-    }
+    return this.queue_message?.channel;
   }
 
   get message() {
-    try {
-      return this.queue_message?.message;
-    } catch (error) {
-      this.destroy(error);
-    }
-  }
-
-  get embed() {
-    const [embed] = this.queue_message?.message.embeds;
-    return embed ? EmbedBuilder.from(embed) : embed;
+    return this.queue_message?.message;
   }
 
   get song() {
     return this.songs?.[0];
   }
 
+  get position() {
+    return this.player.state.resource?.playbackDuration ?? 0;
+  }
+
   setup_player() {
-    this.player_handler = this.player_handler.bind(this);
+    this.start_progress = this.start_progress.bind(this);
 
     this.player = voice.createAudioPlayer({
       behaviors: {
@@ -94,16 +77,11 @@ module.exports = class ServerQueue {
       }
     });
 
-    this.player.on(voice.AudioPlayerStatus.Buffering, async () => {
-      this.fill_auto_queue();
-    });
-
     this.player.on('error', error => console.error(`Player error: ${error.message}`));
 
     this.player.on(voice.AudioPlayerStatus.Idle, () => {
       if (this.loading_song) return;
-      if (this.repeat === ServerQueue.repeat_off) this.songs.shift();
-      else if (this.repeat === ServerQueue.repeat_all) this.songs.push(this.songs.shift());
+      this.advance();
       this.stream_song();
     });
   }
@@ -130,17 +108,18 @@ module.exports = class ServerQueue {
     });
   }
 
-  load_songs(result, resultList = []) {
-    if (resultList.length) {
-      this.songs.push(...resultList);
-    } else {
-      if (!result.radio) {
-        this.songs.push(result)
-      } else {
-        if (this.song?.radio) this.songs.shift();
-        this.songs.unshift(result)
-      }
-    }
+  add_songs(songs) {
+    this.songs.push(...songs);
+  }
+
+  add_radio(station) {
+    if (this.song?.radio) this.songs.shift();
+    this.songs.unshift(station);
+  }
+
+  advance() {
+    if (this.repeat === ServerQueue.repeat_off) this.songs.shift();
+    else if (this.repeat === ServerQueue.repeat_all) this.songs.push(this.songs.shift());
   }
 
   save() {
@@ -149,7 +128,7 @@ module.exports = class ServerQueue {
     QueueStore.set(this.guild.id, {
       channel_id: this.voice_channel.id,
       repeat: this.repeat,
-      songs: this.songs.map(ServerQueue.serialize_song)
+      songs: this.songs.map(song => song.serialize())
     });
   }
 
@@ -167,7 +146,7 @@ module.exports = class ServerQueue {
 
     const queue = new ServerQueue(guild, channel);
     queue.repeat = saved.repeat;
-    queue.songs = saved.songs.map(ServerQueue.deserialize_song);
+    queue.songs = saved.songs.map(Song.restore);
     if (queue.repeat !== ServerQueue.repeat_off) queue.queue_message.get_button('repeat').setStyle(ButtonStyle.Primary);
 
     console.log(`[Restored: ${queue.songs.length} songs in ${guild.name}]`);
@@ -185,165 +164,14 @@ module.exports = class ServerQueue {
     return members.some(member => !member.user.bot);
   }
 
-  static serialize_song(song) {
-    return {
-      id: song.id,
-      title: song.title,
-      url: song.url,
-      duration: song.dur_sec,
-      thumb: song.thumb,
-      chapters: song.chapters.map(({ title, seconds }) => ({ title, seconds })),
-      radio: song.radio
-    };
-  }
-
-  static deserialize_song(saved) {
-    if (saved.radio) return ServerQueue.format_station({ label: saved.title, value: saved.url });
-    return ServerQueue.format_song(saved);
-  }
-
   update_queue(interaction = null) {
     this.save();
 
-    let queueText = Components.queueTitle;
-    let l = this.songs.length;
-    let limit = false;
+    const update = QueueView.render(this);
+    const can_update = interaction && !(interaction instanceof StringSelectMenuInteraction);
 
-    if (!this.songs.slice(1).length) queueText += Components.queueEmpty;
-    for (const song of this.songs.slice(1).reverse()) {
-      l--;
-      queueText += `\n${l}\\. ${song.title} \u2013 [${song.dur_raw}]`;
-      if (!limit && queueText.length > 1800) limit = true;
-    }
-
-    if (limit) {
-      queueText = queueText.slice(queueText.length - 1800);
-      queueText = queueText.slice(queueText.indexOf('\n'));
-      queueText = Components.queueTitle + Components.queueLimit + queueText;
-    }
-
-    let footerText = `${this.songs.length} songs in queue.`;
-
-    if (this.repeat === ServerQueue.repeat_all)
-      footerText += '  |  Looping queue.';
-    else if (this.repeat === ServerQueue.repeat_single)
-      footerText += '  |  Looping current.';
-
-    if (this.song?.radio)
-      footerText += '  |  Playing Radio. ';
-
-    if (this.player._state.status === voice.AudioPlayerStatus.Paused)
-      footerText += '  |  Paused.';
-
-    const display = this.embed;
-    display.setTitle('No Song');
-    display.setDescription(null);
-    display.setThumbnail(null);
-    display.setImage(Components.defaultImage);
-    display.setFooter({
-      text: footerText,
-      iconURL: this.guild.client.user.displayAvatarURL()
-    });
-
-    if (this.songs.length) {
-      display.setImage(this.song.thumb);
-
-      const title = !this.song.radio ? `[${this.song.dur_raw}] - ${this.song.title}` : `Station: ${this.song.title}`;
-      display.setTitle(title);
-
-      let descriptionText = '';
-
-      if (!this.song.radio) {
-        const timestamp = this.player.state.resource?.playbackDuration ?? 0;
-        const progress_bar = this.song.progress_marks.map((milestone, i) => {
-          const start = i == 0;
-          const end = i == ServerQueue.progress_size - 1;
-          const next_milestone = milestone + (this.song.dur_sec * 1000 / (ServerQueue.progress_size));
-
-          if (timestamp >= milestone && timestamp < next_milestone) {
-            if (start) return Components.emotes.line.pin_start;
-            else if (end) return Components.emotes.line.pin_end;
-            return Components.emotes.line.pin;
-
-          } else if (timestamp > milestone) {
-            if (start) return Components.emotes.line.start;
-            return Components.emotes.line.live;
-
-          } else if (timestamp < milestone) {
-            if (end) return Components.emotes.line.end;
-            return Components.emotes.line.dead;
-          }
-        })
-
-        descriptionText += progress_bar.join('');
-      }
-
-      if (this.song.chapters.length) {
-        const chapters = this.song.chapters.map(c => `[${c.timestamp}] - ${c.title}`);
-        chapters[this.song.chapter_index] = `**${chapters[this.song.chapter_index]}**`;
-
-        display.setThumbnail(this.song.thumb);
-        descriptionText += '\n' + chapters.join('\n');
-      }
-
-      if (descriptionText.length) display.setDescription(descriptionText.slice(0, 4096));
-    }
-
-    const radio_button = this.queue_message.get_button('radio');
-    if (this.song?.radio) radio_button.setStyle(ButtonStyle.Primary);
-    else radio_button.setStyle(ButtonStyle.Secondary);
-
-    const update = {
-      content: queueText,
-      embeds: [display],
-      components: this.queue_message.rows
-    };
-
-    const select_menu = interaction && interaction instanceof StringSelectMenuInteraction;
-    if (interaction && !select_menu) interaction.update(update).catch(() => this.message.edit(update));
+    if (can_update) interaction.update(update).catch(() => this.message.edit(update));
     else this.message.edit(update);
-  }
-
-  static format_duration(total_seconds) {
-    const hours = Math.floor(total_seconds / 3600);
-    const minutes = Math.floor(total_seconds % 3600 / 60);
-    const seconds = String(Math.floor(total_seconds % 60)).padStart(2, '0');
-
-    if (!hours) return `${minutes}:${seconds}`;
-    return `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`;
-  }
-
-  static format_song(track) {
-    return {
-      id: track.id,
-      file: path.join(Components.music_path, `${TrackResolver.file_name(track.id)}.opus`),
-      title: track.title,
-      url: track.url,
-      dur_raw: ServerQueue.format_duration(track.duration),
-      dur_sec: track.duration,
-      thumb: track.thumb,
-      source_info: track.source_info ?? null,
-      chapters: track.chapters.map(c => ({ ...c, timestamp: ServerQueue.format_duration(c.seconds) })),
-      chapter_index: 0,
-      progress_marks: Array(ServerQueue.progress_size).fill(0).map((n, i) => (i * track.duration * 1000) / ServerQueue.progress_size),
-      progress_index: 0,
-      radio: false
-    };
-  }
-
-  static format_station(station) {
-    return {
-      title: station.label,
-      url: station.value,
-      dur_raw: 0,
-      dur_sec: 0,
-      thumb: Components.radioImage,
-      chapters: [],
-      chapter_index: 0,
-      progress_marks: [],
-      progress_index: 0,
-      radio: true
-    };
   }
 
   static clean_music_folder() {
@@ -441,7 +269,8 @@ module.exports = class ServerQueue {
 
       this.loading_song = null;
       this.prepared_songs.delete(song.id);
-      this.apply_player_handler();
+      song.reset_progress();
+      this.watch_progress();
       this.player.play(resource);
       this.update_queue(interaction);
       this.prepare_next_songs();
@@ -468,103 +297,46 @@ module.exports = class ServerQueue {
     this.update_queue(interaction);
   }
 
-
   clear_player_interval() {
     global.clearInterval(this.player_interval);
     this.player_interval = null;
   }
 
-  apply_player_handler() {
+  watch_progress() {
     this.clear_player_interval();
-    this.player.off(voice.AudioPlayerStatus.Playing, this.player_handler).once(voice.AudioPlayerStatus.Playing, this.player_handler);
+    this.player.off(voice.AudioPlayerStatus.Playing, this.start_progress);
+    this.player.once(voice.AudioPlayerStatus.Playing, this.start_progress);
   }
 
-  player_handler(oldState, newState) {
-    const milestones = this.song.chapters.map(c => c.seconds * 1000).filter(c => c > 0);
-    this.player_interval = global.setInterval(async () => {
-      if (!this.player?.state.resource) return;
-      let update = false;
+  start_progress() {
+    this.player_interval = global.setInterval(() => {
+      if (!this.player?.state.resource || !this.song) return;
+      if (this.song.update_progress(this.position)) this.update_queue();
+    }, ServerQueue.progress_interval);
 
-      const index = this.song.progress_marks.reduce((result, current, index) => {
-        if (result !== null) return result;
-        if (this.player.state.resource.playbackDuration >= this.song.progress_marks[index] && this.player.state.resource.playbackDuration < this.song.progress_marks[index + 1]) return index;
-        return null;
-      }, null);
-
-      if (this.song.progress_index !== index) {
-        this.song.progress_index = index;
-        update = true;
-      }
-
-      if (milestones.length) {
-        if (this.song.chapter_index < milestones.length && newState.resource.playbackDuration >= milestones[this.song.chapter_index]) {
-          this.song.chapter_index++;
-          update = true;
-        }
-      }
-
-      if (update) this.update_queue();
-    }, 5000);
-
-    this.player.once(voice.AudioPlayerStatus.Idle, () => {
-      this.clear_player_interval();
-    });
+    this.player.once(voice.AudioPlayerStatus.Idle, () => this.clear_player_interval());
   }
 
-  async fill_auto_queue(interaction = null) {
-    if (this.auto_queue == ServerQueue.auto_queue_on && this.songs.length >= 1) {
-      const track = this.auto_queue_message.components.flatMap(r => r.components).filter(c => c.data.custom_id !== 'refresh').find(b => !b.data.disabled);
-      if (track) {
-        const disable_button = Components.ButtonFrom(track).setDisabled(true);
-        const update_components = this.auto_queue_message.components.map(row => {
-          return new ActionRowBuilder().setComponents(row.components.map(b => b.data.custom_id === track.data.custom_id ? disable_button : b));
-        });
-
-        this.auto_queue_message.edit({ components: update_components }).catch(console.error);
-      }
-
-      let track_id = track?.data.custom_id.replace('track-', '');
-      if (!track_id) {
-        try {
-          const { tracks } = await TrackFetcher.get_recommendations(this.song, 1);
-          const [track] = tracks;
-          track_id = track.id;
-        } catch (error) {
-          this.auto_queue = ServerQueue.auto_queue_off;
-          this.update_queue(interaction);
-          return true;
-        }
-      }
-
-      const track_info = await TrackResolver.spotify_track(track_id);
-      const result = ServerQueue.format_song(track_info);
-
-      this.load_songs(result);
-      this.prepare_next_songs();
-      this.update_queue(interaction)
-      return true;
-    }
-
-    return false;
+  static get_or_create(source) {
+    const { guild, member } = source;
+    return ServerQueue.queueMap.get(guild.id) ?? new ServerQueue(guild, member.voice.channel);
   }
 
-  check_status_next_song() {
-    return false;
+  static play_songs(source, songs) {
+    const queue = ServerQueue.get_or_create(source);
+    const was_empty = !queue.songs.length;
+    queue.add_songs(songs);
+
+    if (was_empty) return queue.stream_song();
+
+    queue.update_queue();
+    queue.prepare_next_songs();
   }
 
-  static set_queue(message, result, resultList = []) {
-    const voice_channel = message.member.voice.channel;
-    const queue = ServerQueue.queueMap.get(message.guild.id) ?? new ServerQueue(message.guild, voice_channel);
-
-    const song_list_length = queue.songs.length;
-    queue.load_songs(result, resultList);
-
-    const interaction = message instanceof BaseInteraction ? message : null;
-    if (result?.radio) return queue.stream_radio(interaction);
-    if (song_list_length) {
-      queue.update_queue(interaction)
-      queue.prepare_next_songs();
-    } else queue.stream_song(interaction);
+  static play_radio(source, station) {
+    const queue = ServerQueue.get_or_create(source);
+    queue.add_radio(station);
+    queue.stream_radio();
   }
 
   static check_user_queue(queue, voice_channel, interaction) {
@@ -593,10 +365,8 @@ module.exports = class ServerQueue {
     this.songs = [];
     this.prepared_songs.clear();
     this.repeat = ServerQueue.repeat_off;
-    this.auto_queue = ServerQueue.auto_queue_off;
 
     this.queue_message.reset_buttons();
-    if (this.auto_queue_message) this.auto_queue_message.delete().catch(console.error);
     this.update_queue();
 
     for (const property in this) {

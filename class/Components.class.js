@@ -95,10 +95,6 @@ module.exports = class Components {
     return button;
   }
 
-  static ButtonFrom(button) {
-    return ButtonBuilder.from(button);
-  }
-
   static queue_button_ids = ['pause', 'skip', 'stop', 'repeat', 'shuffle', 'download'];
 
   static new_queue_rows() {
@@ -125,16 +121,4 @@ module.exports = class Components {
     .addOptions(Components.radio);
 
   static stationRow = new ActionRowBuilder().setComponents(Components.menu);
-
-  static truncate(string, length = 80) {
-    const words = string.split(' ');
-
-    let result = '';
-    for (const word of words) {
-      if ((result + word).length + (result ? 1 : 0) > length) break;
-      result += (result ? ' ' : '') + word;
-    }
-
-    return result;
-  }
 };
