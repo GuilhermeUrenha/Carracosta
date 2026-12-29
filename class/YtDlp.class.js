@@ -3,6 +3,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const youtubedl = require('youtube-dl-exec');
 
+const NEW_LINE = '\n'.charCodeAt(0);
 const COOKIES_PATH = path.resolve(__dirname, '../.data/cookies.txt');
 
 // Keeps one yt-dlp already started and waiting for a link, so a lookup doesn't wait for it to load.
@@ -43,7 +44,15 @@ module.exports = class YtDlp {
       const output = [];
       let error_output = '';
 
-      child.stdout.on('data', data => output.push(data));
+      // The answer is one line. Using it right away saves waiting for yt-dlp to close.
+      child.stdout.on('data', data => {
+        output.push(data);
+        if (data.at(-1) !== NEW_LINE) return;
+
+        const info = YtDlp.parse(output);
+        const is_complete = info && !info.entries?.includes(null);
+        if (is_complete) resolve(info);
+      });
       child.stderr.on('data', data => error_output = (error_output + data).slice(-2000));
       child.stdin.on('error', () => null);
 
@@ -52,16 +61,27 @@ module.exports = class YtDlp {
         if (YtDlp.waiting === lookup) YtDlp.waiting = null;
         if (code !== 0) return reject(new Error(`yt-dlp: ${error_output.trim() || `exit code ${code}`}`));
 
-        try {
-          resolve(JSON.parse(Buffer.concat(output).toString('utf8')));
-        } catch (error) {
-          reject(new Error(`yt-dlp: invalid response (${error.message})`));
-        }
+        const info = YtDlp.parse(output);
+        if (info) resolve(info);
+        else reject(new Error('yt-dlp: invalid response'));
       });
+    });
+
+    lookup.closed = new Promise(resolve => {
+      child.once('error', resolve);
+      child.once('close', resolve);
     });
 
     lookup.result.catch(() => null);
     return lookup;
+  }
+
+  static parse(output) {
+    try {
+      return JSON.parse(Buffer.concat(output).toString('utf8'));
+    } catch (error) {
+      return null;
+    }
   }
 
   static warm_up() {
@@ -104,7 +124,7 @@ module.exports = class YtDlp {
       console.error(`Light lookup failed, trying the full one. ${error.message}`);
       return await YtDlp.send(YtDlp.start(false), url);
     } finally {
-      YtDlp.warm_up();
+      lookup.closed.then(YtDlp.warm_up);
     }
   }
 
