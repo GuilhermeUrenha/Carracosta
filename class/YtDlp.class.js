@@ -14,7 +14,9 @@ module.exports = class YtDlp {
   static waiting = null;
 
   // This client gives the same audio without having to run YouTube's scripts.
+  // YouTube sometimes refuses its audio (403), so the full lookup leaves it out.
   static light_args = ['--extractor-args', 'youtube:player_client=visionos'];
+  static full_args = ['--extractor-args', 'youtube:player_client=default,-visionos'];
   static final_errors = /video unavailable|private video|has been removed|not available in your country/i;
 
   static base_args() {
@@ -35,7 +37,7 @@ module.exports = class YtDlp {
 
   static start(is_light) {
     const args = [...YtDlp.base_args(), '--quiet', '--dump-single-json', '--playlist-items', '1', '--batch-file', '-'];
-    if (is_light) args.push(...YtDlp.light_args);
+    args.push(...(is_light ? YtDlp.light_args : YtDlp.full_args));
 
     const child = spawn(YtDlp.binary, args, { windowsHide: true });
     const lookup = { child, is_light, cookies_date: YtDlp.cookies_date() };

@@ -6,6 +6,7 @@ const { EventEmitter } = require('node:events');
 const ffmpeg_static = require('ffmpeg-static');
 
 const DirectSource = require('./DirectSource.class.js');
+const YtDlp = require('./YtDlp.class.js');
 
 const FFMPEG_PATH = ffmpeg_static && fs.existsSync(ffmpeg_static) ? ffmpeg_static : 'ffmpeg';
 
@@ -51,8 +52,8 @@ module.exports = class TrackDownload extends EventEmitter {
       console.error(`${error.message} for "${info.title}". Looking it up again with yt-dlp.`);
     }
 
-    // A refused address stays refused, so this gets a new one.
-    const ytdlp = spawn(ytdlp_path, [...ytdlp_args, '--', info.webpage_url], { windowsHide: true });
+    // A refused address stays refused, so this gets a new one from a different client.
+    const ytdlp = spawn(ytdlp_path, [...ytdlp_args, ...YtDlp.full_args, '--', info.webpage_url], { windowsHide: true });
     return { ytdlp };
   }
 
